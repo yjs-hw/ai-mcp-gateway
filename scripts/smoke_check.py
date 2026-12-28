@@ -110,16 +110,15 @@ def run() -> None:
             "GATEWAY_MASTER_KEY_FILE": str(tmp_path / "master_key.txt"),
             "PERSONAL_WORKSPACE_DIR": str(tmp_path / "workspace"),
             "GATEWAY_TLS": "0",
+            "GATEWAY_LOG_LEVEL": "warning",
             "SSRF_PROTECTION_ENABLED": "False",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         env.pop("GATEWAY_DEV_BYPASS", None)
 
-        cmd = [
-            sys.executable, "-m", "uvicorn", "gateway.main:app",
-            "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning",
-        ]
+        # Exercise the same documented source entrypoint as the launchers/README.
+        cmd = [sys.executable, "-m", "gateway.server"]
         log_file = open(log_path, "w", encoding="utf-8")  # noqa: SIM115
         proc = subprocess.Popen(
             cmd, cwd=str(ROOT), env=env, stdout=log_file, stderr=subprocess.STDOUT,
