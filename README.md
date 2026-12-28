@@ -184,6 +184,7 @@ Chart 位于 [`deploy/helm/ai-gateway/`](deploy/helm/ai-gateway/)。Helm 默认�
 - [API 契约](docs/api_contract.md)：接口、鉴权、错误与协议
 - [AI 原生能力](docs/ai_native_v13.md)：Agent 环、语义工具推荐、模式与反馈
 - [安全升级记录](docs/security_upgrade.md)：加密、OAuth、TLS 等 v1.2 能力
+- [质量基线与发布检查记录](docs/quality_baseline.md)：本次实测结果、已修复问题与已知不足
 - [Helm Chart](deploy/helm/ai-gateway/README.md)
 - [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md)
 
