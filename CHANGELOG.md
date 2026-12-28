@@ -4,6 +4,67 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/) for public releases; the first public
 preview is an alpha and may change behavior between alpha releases.
 
+## [0.2.0-alpha] - 2026-12-28
+
+Real-verification overhaul: the project now separates offline regression from
+live evidence, can attach official stdio MCP servers, and records blocked items
+instead of claiming them as passed.
+
+### Added
+
+- External stdio MCP client (`uvx` / `npx`, no shell): real `initialize` →
+  `notifications/initialized` → `tools/list` / `tools/call`, process-tree
+  timeout cleanup, stderr draining, error redaction, encrypted `env`,
+  description/schema pinning, 409 rejection on changed definitions, high-risk
+  confirmation defaults, and HTTP MCP outbound SSRF checks.
+- `scripts/live_verify.py` (+ `live_verify_lib.py`, tamper fixture): L1 harness
+  covering real model usage/billing/cache/idempotency/quota, official
+  `mcp-server-fetch` and `@modelcontextprotocol/server-filesystem`, real
+  DNS/SSRF, real key rotation and two-process Redis sharing. Missing
+  credentials/services are recorded as `blocked`; reports are redacted and
+  include commit, timestamp, tokens, latency, amount and HTTP status.
+- `scripts/check_coverage.py` and 447 offline tests for low-coverage security,
+  MCP and governance modules; per-module CI thresholds total ≥75%, security ≥85%,
+  mcp ≥80%.
+- `tests/test_real_data_regressions.py`: regressions for the defects found
+  during the live-verification work.
+
+### Security
+
+- SSRF now blocks all non-global addresses (including CGNAT / Alibaba Cloud
+  metadata `100.100.100.200`); model adapters validate 3xx `Location` targets
+  and never auto-follow them; model, embedding, RSS and MCP outbound paths all
+  disable automatic redirect following. Admin self-check, agent callback and
+  semantic-cache embedding requests now pass the same SSRF check.
+- Prompt-injection rules now catch `忽略以上` without whitespace and stop
+  misclassifying normal “请按照以下格式回复” requests; malformed hot-update
+  rules no longer crash deserialization/synchronization.
+- Fixed `semantic_inject` lowercase mismatch, `nan`/`inf` signature timestamp
+  bypass, `mcp_bridge` hang on empty 200 responses with a request id, and
+  router substring false positives (`good morning`, `capital`, `draft`).
+
+### Changed
+
+- Version is `0.2.0-alpha` (client/server MCP info, release hygiene test and
+  docs updated).
+- Coverage gate raised from total 70% to total 75% plus security 85% / mcp 80%.
+- README now explains how to attach real stdio/HTTP MCP servers and how to set
+  up and run the L1 harness; L0 offline tests and L1 live evidence are
+  explicitly separated.
+- Smoke check waits briefly for Windows log-handle release before removing the
+  temporary directory.
+
+### Verification (2026-12-28)
+
+- L0: 700 passed; total coverage 78.64%, security 87.99%, mcp 83.31%; Ruff,
+  Bandit (-ll), pip-audit, smoke and release gate passed.
+- L1 (commit `a80efbe`): 26 pass / 0 fail / 19 blocked / 0 not_verified of 45
+  records, overall `partial`. Official MCP, real DNS/SSRF, local 302 fault
+  injection, real key rotation and two-process Redis rate limiting/quota
+  enforcement passed; real model and Ollama items are blocked pending
+  credentials/installation, and public httpbin returned 403 from this network.
+  See `docs/live_verify_report.md` and `docs/quality_baseline.md`.
+
 ## [0.1.0-alpha] - 2026-12-28
 
 First public preview. This release packages the internal v1.5 feature set for

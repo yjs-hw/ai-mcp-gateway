@@ -1,8 +1,8 @@
 # AI MCP Gateway · 面向 Agent 工具调用的 MCP 感知 AI 智能网关
 
-> **版本：0.1.0-alpha（首个开源预览版）** · MIT License
+> **版本：0.2.0-alpha（真实验收改造版）** · MIT License
 >
-> 这是内部迭代 v1.5 能力集的首次公开整理版。它已经能完整运行、测试和演示，但**尚未经过真实生产流量、真实模型供应商和独立安全审计验证**，不建议直接承载生产敏感业务。
+> 在 `0.1.0-alpha` 基础上，本版加入了外部 stdio MCP Server 客户端、L1 真实验收脚本与分模块覆盖率门禁。真实 MCP、真实 DNS/SSRF、密钥轮换和 Redis 多副本已留下真实运行记录；**真实模型通道因本机未配置 API Key 仍为 blocked，Ollama、公网 httpbin、生产流量、Docker/Helm 与独立安全审计仍未验证**。不建议直接承载生产敏感业务。
 
 AI MCP Gateway 位于业务系统/客户端与大模型、MCP 工具服务之间，不只代理一次模型调用：它把 Agent 任务中的模型路由、工具授权、人工确认、缓存隔离、成本、审计与数据流串成一条可治理链路。
 
@@ -13,7 +13,7 @@ AI MCP Gateway 位于业务系统/客户端与大模型、MCP 工具服务之间
 | 能力 | 说明 |
 |---|---|
 | 统一接入 | OpenAI Chat Completions、Anthropic Messages、OpenAI Responses 兼容端点；SSE 流式计费；模型别名与严格解析 |
-| MCP 工具治理 | MCP HTTP 端点与 stdio 桥；工具注册、动作/参数/金额阈值/频率策略；高风险动作人工确认；涉密双人复核；工具描述指纹 |
+| MCP 工具治理 | 网关对外提供 MCP HTTP 端点与 stdio 桥；网关作为客户端可接入**外部 HTTP MCP 与 stdio MCP Server**（官方 `uvx mcp-server-fetch`、`npx @modelcontextprotocol/server-filesystem` 已实跑）；工具注册、动作/参数/金额阈值/频率策略；高风险动作人工确认；涉密双人复核；工具描述/schema 指纹（变更后重同步 409 拒绝） |
 | Agent 执行环 | 模型规划 → 工具治理执行 → 结果回填 → 最终回答；返回真实 steps、token、费用与待审批上下文 |
 | 路由与成本 | 自动/智能/成本优先/最低延迟等策略；级联升配；请求级成本护栏；租户配额与会话预算；响应缓存与语义缓存 |
 | 安全与信任 | 租户/应用/Agent 级隔离；PII 脱敏、提示词注入拦截、密钥检测；SSRF 防护；AES-GCM 凭证存储与主密钥轮换；审计哈希链；TLS |
@@ -21,6 +21,7 @@ AI MCP Gateway 位于业务系统/客户端与大模型、MCP 工具服务之间
 | 目标群体模式 | `solo / micro / smb / classified / platform / campus` 六种预设；应用前影响预览、真实前后快照历史与回滚、审计 |
 | 个人 MCP Harness | `/ui/` 工作台：真实内置工具、连接配置、一行 Claude Code 配置、本地会话历史、待确认写操作的真实 diff、失败建议与「本次处理」轨迹 |
 | 五步就绪与体检 | 真实服务/管理员/模型/身份/真实问答检查；隐私摘要与清缓存；基础隔离体检；不会把 mock 通道标成真实模型 |
+| 真实验收（L1） | `scripts/live_verify.py` 按固定清单走真实模型/MCP/DNS-SSRF/密钥轮换/Redis 多副本；缺凭据或外部前提时标记 `blocked`，不伪造通过；产出带 commit、时间戳与真值的 JSON/Markdown 报告 |
 
 ## 架构
 
@@ -94,6 +95,38 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 更多接口、鉴权方式与协议格式见 [`docs/api_contract.md`](docs/api_contract.md)、[`docs/personal_mcp_harness.md`](docs/personal_mcp_harness.md) 和 [`docs/ai_native_v13.md`](docs/ai_native_v13.md)。
 
+### 接入真实 MCP 服务
+
+“真实 MCP”有两个方向，不要混淆：
+
+1. **网关调用外部真实 MCP Server（最常见）**：管理员通过 `POST /admin/mcp_servers` 注册，网关启动 `uvx`/`npx` 子进程（stdio）或请求远端 HTTP 端点，把工具以 `前缀+原名` 注册进网关，再由 `/v1/tools/call`、`/mcp` 与 Agent 环统一治理、审计。
+2. **外部 MCP 客户端连接本网关**：客户端连 `http://127.0.0.1:<端口>/mcp`（Streamable HTTP JSON 模式，`Authorization: Bearer <租户或 Agent Key>`）；只支持 command/stdio 的客户端可用 [`gateway/mcp_bridge.py`](gateway/mcp_bridge.py) 做真实 HTTP 转发桥（需要本机 Python，配置中的 `python` 与 `script` 路径来自 `/v1/workspace`）。
+
+前置：本机安装 Node.js（提供 `npx`）与 uv（`pip install uv`，提供 `uvx`），或在下文用绝对路径；首次拉包需要网络，默认 60 秒超时，可设 `MCP_STDIO_TIMEOUT=180`。管理 API 需要管理员 Key（`admin_key.txt`）。下面端口按实际替换：一键启动默认 `8046`，源码启动默认 `8000`。
+
+```bash
+# 1) 官方 fetch（只读，readOnlyHint=true → 低风险）
+curl -X POST http://127.0.0.1:8000/admin/mcp_servers \
+  -H "X-Admin-Key: $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"mcp-fetch","transport":"stdio","command":"uvx","args":["mcp-server-fetch"],"prefix":""}'
+
+# 2) 官方 filesystem（写工具自动成为高风险，需人工确认）
+curl -X POST http://127.0.0.1:8000/admin/mcp_servers \
+  -H "X-Admin-Key: $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"mcp-fs","transport":"stdio","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","C:/path/to/workspace"],"prefix":"fs_"}'
+```
+
+Windows 上 `npx` 需能被解析为 `npx.cmd`；若网关进程的 PATH 找不到，直接把 `command` 写成绝对路径（如 `C:/Users/you/AppData/Roaming/npm/npx.cmd`、`C:/path/to/venv/Scripts/uvx.exe`）。不要把真实 API Key 写进命令行历史；需要传给 MCP 子进程的密钥放 `env` 字段，它会被加密存储、随主密钥轮换重加密，且不在列表接口回显。
+
+注册后：
+
+- 验证：`GET /admin/mcp_servers` 查看 `transport`、`tools` 数量与 `last_sync_at`；向 `/mcp` 发 `tools/list` 可看到带前缀的外部工具。
+- 只读调用：`POST /v1/tools/call`，body 为 `{"tool":"fs_read_text_file","action":"query","params":{"path":"README.md"}}`。
+- 高风险写工具：首次调用返回 `human_confirmation_required` 与 `confirm_token`，确认前不会执行；核对后带 `confirm_token` 调 `POST /v1/tools/confirm` 才真实执行。官方 filesystem 写工具**没有 diff 预览**（网关返回 `preview_available=false`）；内置 `write_text_file` 才有统一 diff。需要前后对照时，以官方读工具或外部记录核验。
+- 描述变更：再次 `POST /admin/mcp_servers/{id}/sync`，若工具描述/schema 与注册基线不一致，会返回 `409 mcp_tool_def_changed`，旧工具、策略与路由保留。
+- HTTP MCP：`{"name":"my-http-mcp","transport":"http","url":"https://mcp.example.com/mcp","auth_token":"..."}`。出站前执行 SSRF 校验；回环/私网/链路本地/CGNAT 默认拦截，确需本机或局域网服务时用 `SSRF_ALLOW_HOSTS=host1,host2` 显式放行（只写主机名，不写 scheme/端口）。
+- 安全边界：stdio MCP 等价于让管理员配置的命令在本机执行；只注册可信服务，并像保护 Shell 权限一样保护管理员 Key。
+
 ## 开源范围与真实数据说明
 
 - 仓库**不包含**真实模型 API Key、真实用户数据、生成后的 SQLite/PostgreSQL 数据库、日志、`admin_key.txt`、`master_key.txt` 或授权私钥。
@@ -104,9 +137,14 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 ## 质量与测试
 
+质量证据分两层，不能混用：[`docs/quality_baseline.md`](docs/quality_baseline.md) 记录完整数据，[`docs/live_verify_report.md`](docs/live_verify_report.md) 是逐条 L1 真值记录。
+
+### L0 离线回归（防退化，不作为真实验收证据）
+
 ```bash
-# 全量测试 + 覆盖率
-python -m pytest -q --cov=gateway --cov-report=term-missing
+# 全量测试 + 覆盖率（生成 coverage.json 供门禁脚本使用）
+python -m pytest -q --cov=gateway --cov-report=term-missing --cov-report=json:coverage.json
+python scripts/check_coverage.py --json coverage.json
 
 # 离线冒烟：临时端口 + 临时数据库 + 随机管理员 Key，不接触本地真实数据
 python scripts/smoke_check.py
@@ -120,9 +158,46 @@ python -m pip_audit -r requirements.txt --progress-spinner off
 python scripts/check_release.py
 ```
 
-当前基线（0.1.0-alpha）：**200 项测试全部通过**；总覆盖率 **71.99%**（CI 会持续更新）；Bandit 中/高危为 0；依赖审计无已知漏洞。CI 配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+当前基线（0.2.0-alpha，2026-12-28 本地 Windows / Python 3.13.9 实跑）：
 
-测试重点覆盖：协议翻译与流式计费、缓存隔离、限流/熔断、MCP 工具治理与审批、Agent 执行环、提示词注入与 PII 脱敏、加密/密钥轮换、审计链、多租户隔离、模式历史与回滚、个人工作台真实工具、版本/界面静态资源。覆盖率与真实 provider 集成仍是后续工作，不将测试全绿等同于生产验证。
+- **700 passed**（含新增 447 项低覆盖模块测试、16 项 stdio MCP 测试与 37 项缺陷回归）。
+- 覆盖率：总 **78.64%**（8103/10304）、`gateway/security` **87.99%**（1604/1823）、`gateway/mcp`（含 `mcp_bridge.py`）**83.31%**（1123/1348）；CI 门槛为总 ≥75%、security ≥85%、mcp ≥80%（`fail_under=75` + `scripts/check_coverage.py`）。
+- Ruff 通过；Bandit 中/高危为 0；`pip-audit` 无已知漏洞；离线冒烟通过；发布门禁通过。
+- GitHub Actions：Python 3.10/3.11/3.12/3.13 四版本回归 + lint/security/coverage/smoke 质量任务，配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+
+这些测试使用临时 SQLite、本地 mock 上游与构造夹具，只证明工程契约与回归行为；**不把测试全绿等同于真实验收或生产安全**。
+
+### L1 真实验收（`scripts/live_verify.py`）
+
+```powershell
+# 只从当前进程环境变量读取凭据；不要把 Key 写进仓库、报告或聊天
+# PowerShell 示例：$env:MODEL_API_KEY="..." ; $env:MODEL_BASE_URL="https://api.deepseek.com/v1"
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"           # 可选：真实 Redis
+$env:UVX_COMMAND = "C:/path/to/uvx.exe"               # 可选：不在 PATH 时用绝对路径
+$env:NPX_COMMAND = "C:/path/to/npx.cmd"               # 可选：不在 PATH 时用绝对路径
+python scripts/live_verify.py --only all              # 加 --strict 时 blocked 也会返回非零
+```
+
+脚本使用真实网关子进程、临时 SQLite、临时主密钥/管理员 Key，不触碰本地真实数据库与密钥；缺少 `MODEL_API_KEY`/`MODEL_BASE_URL`、Redis、Ollama 或公网 302 依赖时，对应记录标为 `blocked`，**不 mock、不伪造通过**。报告写入 [`docs/live_verify_report.json`](docs/live_verify_report.json) / [`docs/live_verify_report.md`](docs/live_verify_report.md)（默认，`--report-dir` 可覆盖；报告会脱敏 URL、IP、路径、密钥与密文）。
+
+**2026-12-28 全量实跑**（commit `a80efbe`，Windows，Python 3.13.9，Node v26.15.1，uvx 0.14.0，Memurai 4.1.2 / Redis 7.2.5 兼容；完整 commit 见报告）：
+
+| 场景 | 结果 | 真实运行证据 |
+|---|---|---|
+| 1 · 真实模型通道 | **blocked**（0 pass / 13 blocked） | 本机没有 `MODEL_API_KEY`/`MODEL_BASE_URL`；8~10 条请求、流式 usage、缓存、幂等、配额均未发送 |
+| 2 · 真实 MCP 与工具治理 | **partial**（14 pass / 1 blocked） | 官方 `uvx mcp-server-fetch`、`npx @modelcontextprotocol/server-filesystem` 真实 stdio 握手与 tools/list；经管理 API 注册与 `/mcp tools/list`；经网关真实读取 canary；官方 `write_file` 先挂起人工确认、确认前文件未变、确认后真实落盘并由官方读工具回读（无 preview/diff）；内置 `write_text_file` 真实 diff；篡改描述 1 字符重同步 409 拒绝且旧工具仍可调用；**真实模型自主调用工具**因无 Key blocked |
+| 3 · 真实 DNS / 网络 SSRF | **partial**（6 pass / 2 blocked） | 真实 `localtest.me`、`127.0.0.1.nip.io` 解析为 loopback 被建连前拒绝；`169.254.169.254`、`10.0.0.1` 被拒；本地真实 302 故障注入被网关请求到，302 目标 `127.0.0.1` 被重定向目标 SSRF 校验拒绝、监听器 0 次触达；`localhost` 白名单控制面真实放行；公网 `httpbin.org` 在本网络返回 HTTP 403 故 blocked；本机无 Ollama 故 blocked |
+| 4 · 真实密钥轮换 / 多副本 | **partial**（6 pass / 3 blocked） | 临时真实 `master_key.txt` + SQLite 上执行 `keyctl rotate --apply`，密文 key_id 更换、历史追加、解密还原原值、重启后旧租户 Key 仍可认证；两个真实网关进程共用真实 Redis，跨进程限流真实 429（Redis 计数=2），共享 SQLite 的配额耗尽状态被另一副本真实 429 拦截；**轮换前后真实模型调用与配额 token 增长**因无 Key blocked |
+
+汇总：**26 pass / 0 fail / 19 blocked / 0 not_verified / 45 total，overall=partial**。逐条记录（含 checks、延迟、HTTP 状态与证据类型）见报告。仍为 `blocked`/未验证的关键项：
+
+- 真实模型通道、真实模型 token/金额核对、缓存命中、幂等重放、配额 token、Agent 环中模型自主选择工具、密钥轮换前后真实模型调用；
+- 公网 `httpbin.org` 302（本网络 403）、真实 Ollama 白名单放行；
+- 真实生产流量、Docker 实际构建、Helm 集群安装、独立安全审计；
+- PostgreSQL 迁移、官方 Redis（本次用 Redis 兼容的 Memurai）、外部 MCP 写工具 diff 预览（官方服务不提供）、连接层 DNS 重绑定钉扎；
+- `gateway/mcp/handles.py`、`gateway/governance/semantic_inject.py` 当前是未被主链路调用的模块，其测试覆盖仅属 L0，不代表运行时治理已生效。
+
+配置真实模型 Key 后重新执行 `python scripts/live_verify.py --only all --strict`，即可把场景 1 及上述依赖模型的 blocked 项补齐为真实数值；不要将 Key 写入 README、报告或 Issue。
 
 ## 目录结构
 
@@ -172,7 +247,7 @@ Chart 位于 [`deploy/helm/ai-gateway/`](deploy/helm/ai-gateway/)。Helm 默认�
 
 **已知限制**
 
-- 0.1.0-alpha 为预览版，未经生产负载与独立安全审计；请勿直接承载高敏感或不可逆业务。
+- 0.2.0-alpha 为预览版，未经生产负载与独立安全审计；请勿直接承载高敏感或不可逆业务。真实模型与部分外部前提未验证，详见 [`docs/quality_baseline.md`](docs/quality_baseline.md)。
 - Agent 执行环为非流式，步数上限默认 4（受配置控制）；个人工作台会话历史保存在浏览器 localStorage，不跨设备同步。
 - 响应缓存/语义缓存默认开启，具体隔离维度与不缓存规则见 `docs/personal_mcp_harness.md`；审计日志暂无自动保留期清理。
 - 本仓库当前不通过 PyPI 分发；请使用源码安装或发布包。`requirements.txt` 锁定的是已审计的精确版本，升级需同步跑 CI 与安全检查。
@@ -196,4 +271,4 @@ Chart 位于 [`deploy/helm/ai-gateway/`](deploy/helm/ai-gateway/)。Helm 默认�
 
 本项目采用 [MIT License](LICENSE)。Copyright (c) 2026 AI Gateway Contributors.
 
-**版本状态**：`0.1.0-alpha` 对应内部迭代 v1.5 的功能集合，当前仅作为公开预览版；真实模型接入、生产部署和安全加固请参考本文件的质量与限制说明，并自行完成验收。
+**版本状态**：`0.2.0-alpha` 在 `0.1.0-alpha`（内部 v1.5 公开预览）基础上加入真实验收改造；当前仍为公开预览版。真实模型接入、生产部署和安全加固请参考本文件的质量与限制说明，并自行完成验收。
