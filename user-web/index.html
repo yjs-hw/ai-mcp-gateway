@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的 MCP 工作台 · MCP Harness</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f3f6fb;--panel:#fff;--ink:#0f172a;--muted:#64748b;--soft:#94a3b8;--line:#e2e8f0;
+ --accent:#2563eb;--violet:#7c3aed;--green:#059669;--amber:#b45309;--red:#dc2626;--side:#0b1324;
+ --radius:14px;--shadow:0 1px 3px rgba(15,23,42,.06),0 10px 30px rgba(15,23,42,.04)}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ background:var(--bg);color:var(--ink);font-size:14px;line-height:1.6;overflow:hidden}
+button,input,select,textarea{font-family:inherit;font-size:13.5px}
+button{cursor:pointer}
+a{color:var(--accent);text-decoration:none}
+.hidden{display:none!important}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+
+/* ---------- auth ---------- */
+.auth-screen{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
+ padding:24px;background:radial-gradient(1200px 600px at 20% 10%,#1e3a8a55,transparent),#0b1220;color:#e2e8f0}
+.auth-card{width:min(520px,100%);background:#0f1b31;border:1px solid #243657;border-radius:20px;padding:30px;
+ box-shadow:0 30px 80px #0009}
+.auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.brand-mark{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);
+ display:grid;place-items:center;font-weight:800;color:#fff;font-size:18px;letter-spacing:-.5px;flex:none}
+.auth-title{font-size:24px;font-weight:750;letter-spacing:.2px}
+.auth-sub{color:#94a3b8;font-size:13px;line-height:1.75;margin-bottom:18px}
+.auth-card label{display:block;font-size:12px;color:#94a3b8;margin-bottom:6px}
+.auth-card input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #334765;background:#0a1426;
+ color:#e2e8f0;outline:none;font-size:14px}
+.auth-card input:focus{border-color:#60a5fa}
+.auth-card button.primary{width:100%;margin-top:12px;padding:11px 16px;border-radius:10px;border:none;
+ background:linear-gradient(135deg,#2563eb,#6d28d9);color:#fff;font-weight:650;font-size:14px}
+.auth-error{color:#fca5a5;font-size:12.5px;margin-top:10px;min-height:20px}
+.auth-help{font-size:12px;color:#94a3b8;margin-top:16px;line-height:1.8}
+.auth-help details{margin-top:8px}
+.auth-help summary{cursor:pointer;color:#93c5fd}
+.auth-help code{background:#0a1426;border:1px solid #243657;border-radius:5px;padding:1px 5px;font-size:11.5px}
+
+/* ---------- shell ---------- */
+.app{height:100%;display:flex;flex-direction:column}
+.topbar{height:58px;flex:none;display:flex;align-items:center;gap:14px;padding:0 18px;background:#0b1220;
+ color:#e2e8f0;border-bottom:1px solid #1e2d48}
+.topbar .brand{display:flex;align-items:center;gap:10px;min-width:205px}
+.topbar .brand-mark{width:32px;height:32px;border-radius:9px;font-size:15px}
+.topbar .brand-name{font-weight:750;font-size:15px;letter-spacing:.3px}
+.topbar .brand-sub{font-size:10.5px;color:#7c8eaa;letter-spacing:.5px;text-transform:uppercase}
+.tabs{display:flex;gap:4px;background:#111d33;border:1px solid #22324d;border-radius:10px;padding:3px}
+.tab{padding:6px 13px;border-radius:8px;border:none;background:transparent;color:#94a3b8;font-weight:550}
+.tab.active{background:#1e3a8a;color:#fff}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:9px;font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:5px;border:1px solid #2c4163;border-radius:99px;padding:3px 9px;
+ color:#cbd5e1;background:#0f1b31;white-space:nowrap}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:#64748b}
+.pill.ok .dot{background:#34d399}.pill.warn .dot{background:#fbbf24}.pill.bad .dot{background:#f87171}
+.iconbtn{border:1px solid #2c4163;background:#0f1b31;color:#cbd5e1;border-radius:8px;padding:5px 9px}
+.iconbtn:hover{border-color:#60a5fa;color:#fff}
+.shell{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(0,1fr)}
+.sidebar{background:var(--side);color:#cbd5e1;padding:14px 12px;display:flex;flex-direction:column;min-height:0;
+ border-right:1px solid #1b2a43}
+.new-chat{width:100%;padding:9px 12px;border-radius:9px;border:1px solid #2a3f61;background:#1e3a8a;color:#fff;
+ font-weight:600;margin-bottom:10px}
+.new-chat:hover{background:#1d4ed8}
+.threads{overflow:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;padding-right:2px}
+.thread{display:flex;gap:5px;align-items:center;border-radius:8px;padding:7px 8px;color:#aebcd2;font-size:12.5px;
+ cursor:pointer;border:1px solid transparent}
+.thread:hover{background:#12203a}
+.thread.active{background:#162a4c;border-color:#2b4b7e;color:#fff}
+.thread .tt{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread .del{border:none;background:transparent;color:#64748b;padding:0 3px;font-size:14px}
+.thread .del:hover{color:#fca5a5}
+.sidebar-empty{color:#5b6e8c;font-size:12px;padding:8px 5px;line-height:1.7}
+.side-foot{margin-top:10px;padding-top:10px;border-top:1px solid #1b2a43;font-size:11.5px;color:#7183a1;line-height:1.8}
+.side-foot a{color:#93c5fd}
+.main{min-width:0;min-height:0;display:flex;flex-direction:column}
+.view{display:none;min-height:0;flex:1}
+.view.active{display:flex;flex-direction:column}
+.center{width:100%;max-width:980px;margin:0 auto}
+.page{overflow:auto;padding:22px 24px 40px}
+.page h2{font-size:19px;margin:2px 0 4px}
+.page .lead{color:var(--muted);font-size:13px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;
+ box-shadow:var(--shadow);margin-bottom:14px}
+.card h3{font-size:14px;margin-bottom:9px}
+.muted{color:var(--muted)}.small{font-size:12px}
+.divider{height:1px;background:var(--line);margin:14px 0}
+
+/* ---------- chat ---------- */
+.chat-wrap{display:flex;flex-direction:column;min-height:0;flex:1;width:100%;max-width:1080px;margin:0 auto;padding:0 20px}
+.chat-toolbar{flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 2px 10px;border-bottom:1px solid var(--line)}
+.thread-title{font-weight:700;font-size:15px;margin-right:auto;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctl{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
+.ctl select{border:1px solid var(--line);border-radius:7px;padding:4px 7px;background:#fff;color:var(--ink);max-width:230px}
+.ctl input[type=checkbox]{accent-color:var(--accent)}
+.chat-scroll{flex:1;min-height:0;overflow:auto;padding:18px 3px 18px;scroll-behavior:smooth}
+.welcome{padding:26px 2px 10px}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:1.8px;color:var(--accent);margin-bottom:7px}
+.welcome h1{font-size:27px;line-height:1.35;letter-spacing:-.3px;margin-bottom:8px}
+.welcome .desc{color:var(--muted);font-size:13.5px;max-width:700px;line-height:1.85}
+.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0 14px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 13px;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:15px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stat span{font-size:11px;color:var(--muted)}
+.warnbox{border:1px solid #fde68a;background:#fffbeb;color:#78350f;border-radius:11px;padding:10px 13px;font-size:12.5px;line-height:1.8;margin:10px 0}
+.warnbox ul{margin-left:17px}
+.prompt-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.prompt-btn{display:flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid #cbd5e1;border-radius:10px;
+ background:#fff;color:#1e293b;font-size:12.5px;text-align:left}
+.prompt-btn:hover{border-color:var(--accent);background:#f8fbff;color:var(--accent)}
+.msg-row{display:flex;gap:10px;margin:0 0 16px;align-items:flex-start}
+.msg-row.user{justify-content:flex-end}
+.avatar{width:28px;height:28px;flex:none;border-radius:9px;display:grid;place-items:center;font-size:13px;font-weight:700;margin-top:2px}
+.avatar.ai{background:linear-gradient(135deg,#dbeafe,#ede9fe);color:#4338ca}
+.avatar.me{background:#dbeafe;color:#1d4ed8}
+.msg-col{max-width:min(84%,760px);display:flex;flex-direction:column;gap:6px}
+.msg-row.user .msg-col{align-items:flex-end}
+.bubble{font-size:14px;line-height:1.8;white-space:pre-wrap;word-break:break-word;padding:10px 14px;border-radius:12px;
+ border:1px solid var(--line);background:#fff;box-shadow:var(--shadow)}
+.msg-row.user .bubble{background:#1e3a8a;color:#fff;border-color:#1e3a8a}
+.msg-row.system .bubble{background:#f8fafc;color:var(--muted);font-size:12px;border-style:dashed;box-shadow:none}
+.bubble.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}
+.bubble.thinking{color:var(--muted);font-style:italic}
+.meta{display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:#fff;border-radius:99px;padding:2px 8px}
+.chip.good{border-color:#a7f3d0;background:#ecfdf5;color:#047857}
+.chip.warn{border-color:#fde68a;background:#fffbeb;color:#92400e}
+.trace{font-size:12px;border:1px solid var(--line);border-radius:9px;background:#fff;overflow:hidden;max-width:100%}
+.trace summary{cursor:pointer;padding:6px 10px;color:#475569;font-weight:600;user-select:none}
+.trace ul{list-style:none;padding:0 10px 8px;margin:0;display:flex;flex-direction:column;gap:3px;color:#475569}
+.trace li{font-size:11.5px;line-height:1.65;word-break:break-word}
+.storyline{display:flex;flex-wrap:wrap;gap:5px;padding:0 10px 8px;align-items:center}
+.storyline .node{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:2px 7px;background:#f8fafc;color:#475569}
+.storyline .node.ok{border-color:#a7f3d0;background:#ecfdf5;color:#047857}
+.storyline .node.warn{border-color:#fde68a;background:#fffbeb;color:#92400e}
+.storyline .node.fail{border-color:#fecaca;background:#fef2f2;color:#b91c1c}
+.storyline .arrow{font-size:10px;color:#94a3b8}
+.privacy-hint{color:#64748b}
+.diff{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;white-space:pre;overflow:auto;max-height:220px}
+.trace .tbadge{display:inline-block;border-radius:4px;padding:0 5px;font-size:10px;margin-right:4px;font-weight:700}
+.trace .tbadge.model{background:#ede9fe;color:#5b21b6}.trace .tbadge.tool{background:#dbeafe;color:#1e40af}
+.approve{border:1px solid #fcd34d;border-radius:11px;background:#fffbeb;padding:11px 13px;font-size:12.5px;color:#78350f;line-height:1.75}
+.approve .btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.btn{padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:12px}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#1d4ed8;color:#fff}
+.btn.danger{color:var(--red);border-color:#fecaca}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.resultbox{border:1px solid var(--line);border-radius:9px;background:#f8fafc;padding:9px 11px;font-size:11.5px;
+ white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;color:#334155}
+.composer{flex:none;border-top:1px solid var(--line);padding:12px 1px 14px;background:linear-gradient(180deg,#f3f6fb00,#f3f6fb 24%)}
+.composer-inner{display:flex;gap:8px;align-items:flex-end;background:#fff;border:1px solid #cbd5e1;border-radius:13px;
+ padding:8px 8px 8px 12px;box-shadow:var(--shadow)}
+.composer-inner:focus-within{border-color:#93c5fd;box-shadow:0 0 0 3px #dbeafe}
+.composer textarea{flex:1;border:none;outline:none;resize:none;min-height:24px;max-height:140px;line-height:1.7;
+ background:transparent;color:var(--ink);font-size:14px}
+.composer .send{width:38px;height:38px;border-radius:10px;border:none;background:linear-gradient(135deg,#2563eb,#7c3aed);
+ color:#fff;font-size:17px;flex:none}
+.composer .send:disabled{opacity:.45}
+.composer .footnote{font-size:11px;color:var(--soft);margin-top:6px;padding:0 4px;display:flex;gap:8px;flex-wrap:wrap}
+.composer .footnote b{color:#64748b;font-weight:600}
+
+/* ---------- tools / connect ---------- */
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:11px}
+.tool-card{border:1px solid var(--line);background:#fff;border-radius:12px;padding:13px 14px;box-shadow:var(--shadow);
+ display:flex;flex-direction:column;gap:6px}
+.tool-card h4{font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tool-card .desc{font-size:12.5px;color:#475569;line-height:1.7}
+.tool-card .foot{margin-top:auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.risk{font-size:10.5px;border-radius:99px;padding:1px 7px;border:1px solid var(--line)}
+.risk.low{color:#047857;background:#ecfdf5;border-color:#a7f3d0}
+.risk.medium{color:#92400e;background:#fffbeb;border-color:#fde68a}
+.risk.high{color:#b91c1c;background:#fef2f2;border-color:#fecaca}
+.kv{display:grid;grid-template-columns:145px minmax(0,1fr);gap:7px 13px;font-size:12.5px;align-items:start}
+.kv dt{color:var(--muted);padding-top:2px}
+.kv dd{word-break:break-all}
+code.inline{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;padding:1px 6px;font-size:11.5px}
+.copy-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.cfg-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px}
+.cfg-tab{padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:12px;color:#475569}
+.cfg-tab.active{background:#1e3a8a;border-color:#1e3a8a;color:#fff}
+pre.code{background:#0b1324;color:#dbeafe;border-radius:11px;padding:13px 14px;font-size:11.5px;line-height:1.65;
+ overflow:auto;max-height:335px;white-space:pre;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.test-result{margin-top:10px;font-size:12.5px;line-height:1.8}
+.test-row{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed var(--line)}
+.test-row:last-child{border-bottom:none}
+.okmark{color:#059669;font-weight:700}.errorn{color:#dc2626;font-weight:700}
+.model-list{display:flex;flex-direction:column;gap:6px}
+.model-row{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:7px 10px;font-size:12.5px;flex-wrap:wrap}
+.model-row .state{font-size:10.5px;border-radius:99px;padding:1px 7px}
+.state-ready{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.state-unconfigured{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+.state-demo{background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1}
+.usage-line{font-size:12px;color:var(--muted);margin-top:8px}
+.notice{font-size:12px;color:var(--muted);line-height:1.75}
+.toast{position:fixed;right:20px;bottom:20px;z-index:99;background:#0f2a1f;border:1px solid #047857;color:#a7f3d0;
+ border-radius:10px;padding:10px 14px;font-size:12.5px;display:none;max-width:420px;box-shadow:0 10px 40px #0006}
+.toast.err{background:#3b1111;border-color:#b91c1c;color:#fecaca}
+details summary{cursor:pointer}
+@media(max-width:900px){.shell{grid-template-columns:1fr}.sidebar{display:none}.topbar .brand-sub{display:none}
+ .topbar .brand{min-width:auto}.chat-wrap{padding:0 12px}.stat-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div id="authScreen" class="auth-screen hidden">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="brand-mark">M</div>
+      <div><div class="auth-title">我的 MCP 工作台</div><div class="auth-sub" style="margin:0">MCP HARNESS · 真实数据 · 本地优先</div></div>
+    </div>
+    <p class="auth-sub">粘贴你的网关 Key，即可用自然语言驱动 MCP 工具、看到真实调用轨迹，并把同一组工具接进你的 AI 客户端。</p>
+    <form id="authForm">
+      <label for="authKey">网关 Key（租户 Key 或智能体 Key）</label>
+      <input id="authKey" type="password" autocomplete="off" placeholder="sk-... / agc-... / demo-..." />
+      <button class="primary" type="submit">进入我的工作台 →</button>
+    </form>
+    <div id="authError" class="auth-error"></div>
+    <div class="auth-help">
+      Key 只保存在此浏览器 localStorage，不会发送给第三方。本工作台只展示网关真实状态，不做任何模拟结果。
+      <details>
+        <summary>到哪里获取 Key？</summary>
+        <p>在管理后台 →「通行证」查看租户 Key，或在「智能体」创建智能体 Key。</p>
+        <p>本机管理员 Key 在项目根目录 <code>admin_key.txt</code>；只看 `/v1/workspace` 不需要管理员 Key。</p>
+      </details>
+    </div>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">M</div>
+      <div><div class="brand-name">MCP HARNESS</div><div class="brand-sub">我的 MCP 工作台</div></div>
+    </div>
+    <nav class="tabs" aria-label="主导航">
+      <button class="tab active" data-view="chat" id="tabChat">对话</button>
+      <button class="tab" data-view="tools" id="tabTools">工具箱 <span id="toolCount"></span></button>
+      <button class="tab" data-view="connect" id="tabConnect">连接</button>
+    </nav>
+    <div class="top-right">
+      <span class="pill" id="profilePill"><span class="dot"></span><span id="profileText">模式…</span></span>
+      <span class="pill" id="modelPill"><span class="dot"></span><span id="modelText">模型…</span></span>
+      <button class="iconbtn" id="refreshBtn" title="刷新真实状态">↻ 刷新</button>
+      <button class="iconbtn" id="logoutBtn">换 Key</button>
+    </div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <button class="new-chat" id="newChatBtn">＋ 新对话</button>
+      <div id="threadList" class="threads"></div>
+      <div class="side-foot">
+        <div>会话只保存在本机浏览器。</div>
+        <div>工具调用经网关鉴权 / 审计。</div>
+        <div style="margin-top:5px"><a href="/admin-ui/">管理后台 →</a> · <a href="/admin-ui/modes.html">目标模式 →</a></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- ================= CHAT ================= -->
+      <section id="view-chat" class="view active">
+        <div class="chat-wrap">
+          <div class="chat-toolbar">
+            <div id="threadTitle" class="thread-title">新对话</div>
+            <label class="ctl" title="开启后走多步 Agent 环，会自动选择并调用工具"><input type="checkbox" id="agentMode"> Agent 模式</label>
+            <label class="ctl" title="让网关按任务语义自动装载工具"><input type="checkbox" id="autoTools"> 自动选工具</label>
+            <span class="ctl">步数 <select id="maxSteps"><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></span>
+            <span class="ctl">模型 <select id="modelSelect"></select></span>
+          </div>
+          <div id="chatScroll" class="chat-scroll"></div>
+          <div class="composer">
+            <div class="composer-inner">
+              <textarea id="input" rows="1" placeholder="用自然语言告诉 AI 要做什么；Agent 模式会自动选工具并展示真实调用轨迹…"></textarea>
+              <button id="sendBtn" class="send" title="发送">➤</button>
+            </div>
+            <div class="footnote"><span><b id="agentModeHint">Agent 模式：</b> 模型规划 → 调用 MCP 工具 → 结果回填 → 最终回答</span><span id="privacyHint" class="privacy-hint"></span><span>Enter 发送 · Shift+Enter 换行</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TOOLS ================= -->
+      <section id="view-tools" class="view">
+        <div class="page center">
+          <h2>真实工具</h2>
+          <p class="lead">这里是当前 Key 能调用的真实工具（已隐藏演示/占位工具）。点击「去对话」把任务交给 Agent；数据来自网关真实注册表。</p>
+          <div id="toolsWarnings"></div>
+          <div class="card" style="padding:12px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="muted small" id="toolsSummary"></span>
+            <span style="margin-left:auto"></span>
+            <button class="btn" id="toolsRefresh">↻ 刷新</button>
+          </div>
+          <div id="toolGrid" class="tool-grid"></div>
+        </div>
+      </section>
+
+      <!-- ================= CONNECT ================= -->
+      <section id="view-connect" class="view">
+        <div class="page center">
+          <h2>连接你的 AI 客户端</h2>
+          <p class="lead">同一个网关、同一个 Key：既能在这里对话，也能直接接进 Cursor、Claude Desktop、Cherry Studio 等 MCP 客户端。下面的地址、命令与路径全部来自当前运行实例。</p>
+          <div id="connectWarnings"></div>
+
+          <div class="card">
+            <h3>1 · 连接信息</h3>
+            <dl class="kv" id="connInfo"></dl>
+          </div>
+
+          <div class="card">
+            <h3>2 · 真实连接测试</h3>
+            <p class="notice">会真实向 <code class="inline" id="testUrl">/mcp</code> 发送 JSON-RPC 的 <code>initialize</code> 与 <code>tools/list</code>；成功就显示真实工具列表，失败则显示真实错误，不伪造成功。</p>
+            <div class="copy-row">
+              <button class="btn primary" id="mcpTestBtn">测试 MCP 连接（真实握手）</button>
+              <button class="btn" id="modelTestBtn" title="会消耗一次极小的真实模型调用">测试真实模型（1 token）</button>
+            </div>
+            <div id="mcpTestResult" class="test-result"></div>
+            <div id="modelTestResult" class="test-result"></div>
+          </div>
+
+          <div class="card">
+            <h3>3 · 客户端配置（复制即用）</h3>
+            <div class="copy-row">
+              <label class="ctl"><input type="checkbox" id="includeKey" checked> 配置中包含我的 Key</label>
+              <span class="muted small">仅本地使用；分享配置前请取消勾选</span>
+            </div>
+            <div class="cfg-tabs" id="cfgTabs">
+              <button class="cfg-tab active" data-cfg="stdio">stdio 客户端（推荐）</button>
+              <button class="cfg-tab" data-cfg="http">HTTP 客户端</button>
+              <button class="cfg-tab" data-cfg="claude">Claude Code 命令</button>
+            </div>
+            <pre class="code" id="configBox"></pre>
+            <div class="copy-row">
+              <button class="btn primary" id="copyCfgBtn">复制配置</button>
+              <button class="btn" id="downloadCfgBtn">下载 mcp.json</button>
+              <span class="muted small" id="cfgNote"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>4 · 真实模型通道状态</h3>
+            <p class="notice">只有填了真实 API Key 的通道才会出现在对话的模型下拉框中。占位符与 mock/演示通道不会参与真实回答。</p>
+            <div id="modelStatus" class="model-list" style="margin-top:10px"></div>
+          </div>
+
+          <div class="card">
+            <h3>5 · 使用边界</h3>
+            <ul class="notice" style="margin-left:18px">
+              <li>stdio 桥 <code class="inline">gateway/mcp_bridge.py</code> 只是真实转发到 <code>/mcp</code> 的本地进程，不做模拟响应。</li>
+              <li>高危工具可能需要人工确认：在对话里会弹出确认卡，或由 MCP 客户端按 confirm_token 二次调用。</li>
+              <li>本地文件工具只能访问 <code class="inline">workspace/</code>；写入会真实落盘，请先备份重要文件。</li>
+              <li>所有模型与工具调用都会走网关鉴权、成本护栏、审计与（按当前模式的）涉密策略。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+/* ================= 基础 ================= */
+const $ = (id) => document.getElementById(id);
+const LS_KEY = "gw_harness_key";
+const LS_PREFS = "gw_harness_prefs";
+const LS_THREADS_PREFIX = "gw_harness_threads_v1_";
+const state = { key: "", ws: null, threads: [], currentId: null, model: "", busy: false, view: "chat", cfg: "stdio", lastMcpTest: null };
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmtCost(n) { const v = Number(n || 0); return v === 0 ? "0" : v.toFixed(v < 0.01 ? 4 : 3); }
+function fmtTime(ts) { try { return new Date(ts).toLocaleString("zh-CN", {hour12:false}); } catch(e) { return ""; } }
+function toast(msg, ok = true) {
+  const t = $("toast"); t.textContent = msg; t.className = "toast" + (ok ? "" : " err"); t.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.style.display = "none"; }, 3400);
+}
+function keyFingerprint(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+function threadNamespace() { return LS_THREADS_PREFIX + keyFingerprint(state.key || "none"); }
+function uid() { return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 8)); }
+
+function loadPrefs() {
+  try { const p = JSON.parse(localStorage.getItem(LS_PREFS) || "{}"); state.prefs = Object.assign({agentMode:true, autoTools:true, maxSteps:4}, p); }
+  catch(e) { state.prefs = {agentMode:true, autoTools:true, maxSteps:4}; }
+}
+function savePrefs() { try { localStorage.setItem(LS_PREFS, JSON.stringify(state.prefs)); } catch(e) {} }
+function applyPrefs() {
+  $("agentMode").checked = !!state.prefs.agentMode;
+  $("autoTools").checked = !!state.prefs.autoTools;
+  $("maxSteps").value = String(state.prefs.maxSteps || 4);
+  syncModeControls();
+}
+function syncModeControls() {
+  const on = $("agentMode").checked;
+  $("autoTools").disabled = !on; $("maxSteps").disabled = !on;
+  $("agentModeHint").textContent = on ? "Agent 模式：" : "普通对话：";
+  document.querySelector(".footnote span").lastChild.textContent = on ? " 模型规划 → 调用 MCP 工具 → 结果回填 → 最终回答" : " 一次模型调用；需要工具时请开启 Agent 模式";
+}
+
+/* ================= API ================= */
+async function api(path, opts = {}) {
+  const headers = Object.assign({"Content-Type": "application/json", "Authorization": "Bearer " + state.key}, opts.headers || {});
+  let resp;
+  try { resp = await fetch(path, Object.assign({}, opts, {headers})); }
+  catch (e) { throw new Error("网络错误：连不上网关 " + path); }
+  let body = null; try { body = await resp.json(); } catch (e) {}
+  if (!resp.ok) {
+    const err = new Error((body && body.error && body.error.message) || (body && body.detail) || ("请求失败：HTTP " + resp.status));
+    err.status = resp.status; err.code = body && body.error && body.error.code;
+    throw err;
+  }
+  return {data: body, headers: resp.headers, status: resp.status};
+}
+async function mcpRpc(method, params, id = 1) {
+  const r = await fetch("/mcp", {
+    method: "POST", headers: {"Content-Type": "application/json", "Authorization": "Bearer " + state.key},
+    body: JSON.stringify({jsonrpc:"2.0", id, method, params: params || {}}),
+  });
+  let data = null; try { data = await r.json(); } catch (e) {}
+  if (!r.ok || (data && data.error)) {
+    const err = new Error((data && data.error && data.error.message) || ("MCP HTTP " + r.status));
+    err.status = r.status; err.code = data && data.error && data.error.code; throw err;
+  }
+  return data && data.result;
+}
+
+/* ================= 登录 / 工作区 ================= */
+function showAuth(err = "") {
+  $("app").classList.add("hidden"); $("authScreen").classList.remove("hidden");
+  $("authError").textContent = err; $("authKey").value = state.key || ""; setTimeout(() => $("authKey").focus(), 30);
+}
+async function login(key) {
+  state.key = key.trim(); if (!state.key) { $("authError").textContent = "请输入网关 Key"; return; }
+  $("authError").textContent = "正在验证 Key 并读取真实工作区…";
+  try { await loadWorkspace(); localStorage.setItem(LS_KEY, state.key); $("authScreen").classList.add("hidden"); $("app").classList.remove("hidden"); }
+  catch (e) { $("authError").textContent = "无法进入：" + e.message; }
+}
+async function loadWorkspace() {
+  const r = await api("/v1/workspace");
+  state.ws = r.data;
+  const prefs = state.prefs || {};
+  loadPrefs(); applyPrefs();
+  // 恢复线程（按 Key 隔离）
+  try { state.threads = JSON.parse(localStorage.getItem(threadNamespace()) || "[]"); if (!Array.isArray(state.threads)) state.threads = []; } catch(e) { state.threads = []; }
+  if (!state.currentId || !state.threads.some(t => t.id === state.currentId)) state.currentId = state.threads.length ? state.threads[0].id : null;
+  // 模型下拉
+  const opts = state.ws.model_options || [];
+  const sel = $("modelSelect");
+  sel.innerHTML = "";
+  if (!opts.length) { const o = document.createElement("option"); o.value = ""; o.textContent = "未配置真实模型"; sel.appendChild(o); state.model = ""; }
+  else {
+    opts.forEach(m => { const o = document.createElement("option"); o.value = m.value; o.textContent = m.label; sel.appendChild(o); });
+    const stored = localStorage.getItem("gw_harness_model") || "";
+    state.model = opts.some(m => m.value === stored) ? stored : opts[0].value;
+    sel.value = state.model;
+  }
+  renderAll();
+  const hashView = (location.hash || "").replace("#", "");
+  if (["chat", "tools", "connect"].includes(hashView)) setView(hashView);
+}
+async function refreshWorkspace(silent = false) {
+  try { await loadWorkspace(); if (!silent) toast("已刷新真实状态"); }
+  catch (e) { if (e.status === 401) { showAuth("Key 已失效，请重新输入"); } else toast("刷新失败：" + e.message, false); }
+}
+
+/* ================= 渲染：顶栏 / 侧栏 ================= */
+function renderAll() {
+  const w = state.ws; if (!w) return;
+  $("profileText").textContent = (w.profile.icon || "") + " " + w.profile.name + " · " + w.profile.code;
+  $("profilePill").className = "pill";
+  $("modelText").textContent = w.ready.model ? ("模型就绪 · " + w.model_options.length) : "未配置真实模型";
+  $("modelPill").className = "pill " + (w.ready.model ? "ok" : "warn");
+  $("toolCount").textContent = "(" + w.tools.length + ")";
+  const pv = w.privacy || {};
+  $("privacyHint").textContent = "数据策略：PII 脱敏" + (pv.desensitize_enabled ? "开" : "关")
+    + " · 缓存" + (pv.cache_enabled ? "开" : "关") + " · 注入检测" + (pv.prompt_inject_enabled ? "开" : "关")
+    + (pv.classified_mode ? " · 涉密模式" : "");
+  renderThreads(); renderChat(); renderTools(); renderConnect(); renderCfg();
+}
+function renderThreads() {
+  const box = $("threadList");
+  if (!state.threads.length) { box.innerHTML = '<div class="sidebar-empty">还没有对话。<br>在右侧用自然语言开始，历史只保存在本机浏览器。</div>'; return; }
+  box.innerHTML = state.threads.map(t => `<div class="thread ${t.id === state.currentId ? "active" : ""}" data-tid="${esc(t.id)}">
+    <span class="tt">${esc(t.title || "新对话")}</span><button class="del" data-del="${esc(t.id)}" title="删除">×</button></div>`).join("");
+}
+function ensureThread() {
+  let th = state.threads.find(t => t.id === state.currentId);
+  if (!th) {
+    th = {id: uid(), title: "新对话", messages: [], createdAt: Date.now(), updatedAt: Date.now()};
+    state.threads.unshift(th); state.currentId = th.id;
+  }
+  return th;
+}
+function persistThreads() {
+  state.threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  try { localStorage.setItem(threadNamespace(), JSON.stringify(state.threads.slice(0, 30))); } catch(e) {}
+}
+
+/* ================= 渲染：对话 ================= */
+function currentThread() { return state.threads.find(t => t.id === state.currentId) || null; }
+function usageChips(meta) {
+  const out = [];
+  if (meta.status) out.push(`<span class="chip ${meta.status === "completed" ? "good" : "warn"}">${esc(meta.status)}</span>`);
+  if (meta.usage) out.push(`<span class="chip">${esc((meta.usage.input_tokens || 0) + "→" + (meta.usage.output_tokens || 0) + " tokens")}</span>`);
+  if (meta.cost !== undefined) out.push(`<span class="chip">¥${fmtCost(meta.cost)}</span>`);
+  if (meta.latency_ms) out.push(`<span class="chip">${Math.round(meta.latency_ms)} ms</span>`);
+  if (meta.model) out.push(`<span class="chip">${esc(meta.model)}</span>`);
+  if (meta.tools_selected && meta.tools_selected.length) out.push(`<span class="chip">工具：${esc(meta.tools_selected.join("、"))}</span>`);
+  if (meta.request_id) out.push(`<span class="chip mono" title="request_id">${esc(meta.request_id.slice(0, 12))}…</span>`);
+  return out.join("");
+}
+function storyParts(meta) {
+  const parts = [];
+  if (meta.error) parts.push(["身份验证 " + ((meta.status === 401 || meta.status === 403) ? "失败" : "通过"), (meta.status === 401 || meta.status === 403) ? "fail" : "ok"]);
+  else if (meta.status) parts.push(["身份验证通过", "ok"]);
+  const pv = (state.ws && state.ws.privacy) || {};
+  if (pv.desensitize_enabled !== undefined) parts.push([pv.desensitize_enabled ? "隐私脱敏已开启" : "隐私脱敏未开启", pv.desensitize_enabled ? "ok" : "muted"]);
+  if (meta.cache === "hit") parts.push(["缓存命中", "ok"]);
+  else if (meta.cache === "miss") parts.push(["缓存未命中", "muted"]);
+  else if (meta.cache === "bypass") parts.push(["缓存绕过", "muted"]);
+  const modelLabel = meta.provider ? (meta.provider + "/" + (meta.model || "")) : (meta.model || "");
+  if (modelLabel) parts.push(["模型路由 " + modelLabel, "ok"]);
+  const tools = meta.tools_selected && meta.tools_selected.length
+    ? meta.tools_selected
+    : (meta.steps || []).filter(s => s.type === "tool").map(s => s.tool);
+  if (tools.length) parts.push(["工具调用 " + Array.from(new Set(tools)).join("、"), "ok"]);
+  if (meta.pending && !meta.pending.confirmed) parts.push(["等待写操作审批", "warn"]);
+  else if (meta.confirmation && meta.confirmation.ok) parts.push(["审批已确认", "ok"]);
+  if (meta.request_id) parts.push(["审计 " + String(meta.request_id).slice(0, 8) + "…", "ok"]);
+  return parts;
+}
+function traceHtml(meta) {
+  const steps = meta.steps || [];
+  const parts = storyParts(meta);
+  if (!parts.length && !steps.length) return "";
+  const chain = parts.map(p => `<span class="node ${p[1]}">${esc(p[0])}</span>`).join('<span class="arrow">→</span>');
+  const rows = steps.map(s => {
+    if (s.type === "tool") return `<li><span class="tbadge tool">工具</span><b>${esc(s.tool)}</b>${s.server ? " · " + esc(s.server) : ""} · ${esc(s.action || "")} · ${esc(s.status || "")}</li>`;
+    const cache = s.cache ? ` · cache=${esc(s.cache)}` : "";
+    return `<li><span class="tbadge model">模型</span>${esc(s.provider || "")}/${esc(s.model || "")} · ${esc(s.tokens_input || 0)}→${esc(s.tokens_output || 0)} tok · ¥${fmtCost(s.cost)}${cache}</li>`;
+  }).join("");
+  const providers = Array.from(new Set(steps.filter(s => s.type === "model" && s.provider).map(s => s.provider + "/" + (s.model || ""))));
+  const servers = Array.from(new Set(steps.filter(s => s.type === "tool").map(s => s.tool + (s.server ? "@" + s.server : ""))));
+  let egress = "";
+  if (providers.length || servers.length || meta.provider) {
+    egress = `<div class="usage-line">本轮数据去向：${esc(providers.join("、") || (meta.provider ? meta.provider + "/" + (meta.model || "") : "未记录"))}${servers.length ? " · 工具 " + esc(servers.join("、")) : ""}（真实调用记录）</div>`;
+  }
+  return `<details class="trace"><summary>本次处理 · ${parts.length ? parts.map(p => p[0]).join(" → ") : steps.length + " 步"}</summary>
+    ${chain ? `<div class="storyline">${chain}</div>` : ""}
+    ${rows ? `<ul>${rows}</ul>` : ""}
+    ${egress}
+  </details>`;
+}
+function failureHint(meta) {
+  const s = meta.status || 0, c = meta.code || "";
+  if (c === "prompt_injection_detected") return "输入被提示词注入策略拦截：修改措辞或调整当前策略后再试。";
+  if (c === "blocked_by_policy") return "请求被安全策略拦截：查看安全状态页中的当前策略，调整输入后再试。";
+  if (s === 401) return "Key 无效或过期：点「换 Key」重新粘贴，或确认它属于当前网关实例。";
+  if (s === 403) return "当前 Key 没有此操作权限，或工具需要授权：检查智能体绑定工具/工具策略。";
+  if (s === 429) return "额度或频率超限：稍后重试，或到管理后台查看配额、预算与限流。";
+  if (s === 503) return "所有模型通道暂时不可用：检查模型通道的 Base URL、Key 与上游状态后重试。";
+  if (s === 400) return "请求参数或模型名称可能不匹配：检查当前模型与请求内容后再试。";
+  return "请检查当前模型通道、Key 与网关状态后重试；管理后台的审计日志有更详细原因。";
+}
+function messageHtml(m, idx) {
+  const role = m.role === "user" ? "user" : (m.role === "system" ? "system" : "assistant");
+  const meta = m.meta || {};
+  let content = m.content || "";
+  if (meta.thinking) content = content || "正在思考 / 调用工具…";
+  let inner = `<div class="bubble ${meta.error ? "error" : ""} ${meta.thinking ? "thinking" : ""}">${esc(content) || "（空）"}</div>`;
+  if (role !== "user") {
+    let extra = "";
+    if (meta.pending && !meta.pending.confirmed) {
+      const p = meta.pending;
+      extra += `<div class="approve"><b>需要人工确认</b>：工具 <code class="inline">${esc(p.tool)}</code>，动作 <code class="inline">${esc(p.action || "")}</code>
+        <div>${esc(p.message || "该操作被策略判定为高风险，确认后才会真实执行。")}</div>
+        ${p.params ? `<div class="small" style="margin-top:4px"><span class="muted">参数：</span><code class="inline">${esc(JSON.stringify(p.params))}</code></div>` : ""}
+        ${p.preview && p.preview.available ? `<div class="small" style="margin:6px 0 2px"><b>真实变更预览</b> · ${esc(p.preview.path || "")}${p.preview.truncated ? "（已截断）" : ""}</div><pre class="resultbox diff">${esc(p.preview.diff || "")}</pre>` : ""}
+        ${p.preview && p.preview.available === false ? `<div class="small muted" style="margin-top:4px">无法生成变更预览：${esc(p.preview.reason || "未提供")}</div>` : ""}
+        ${p.preview === undefined ? `<div class="small muted" style="margin-top:4px">该工具未提供真实变更预览，仅显示真实参数。</div>` : ""}
+        <div class="btn-row"><button class="btn primary" data-act="confirm" data-idx="${idx}">确认真实执行</button>
+        <button class="btn" data-act="dismiss" data-idx="${idx}">暂不执行</button></div>
+        ${p.approval_required ? `<div class="small" style="margin-top:4px">涉密模式还需管理员双人复核（工单 ${esc(p.approval_id || "")}）。</div>` : ""}</div>`;
+    }
+    if (meta.confirmation) {
+      const c = meta.confirmation;
+      if (c.ok) {
+        extra += `<div class="resultbox"><b style="color:#047857">✓ 已确认真实执行</b>\n${esc(JSON.stringify(c.result, null, 2)).slice(0, 6000)}</div>`;
+        if (!meta.continued) extra += `<div class="btn-row"><button class="btn primary" data-act="continue" data-idx="${idx}">把结果交给 AI 继续 →</button></div>`;
+      } else {
+        extra += `<div class="resultbox"><b style="color:#b91c1c">确认执行失败</b>\n${esc(c.error || "未知错误")}</div>`;
+      }
+    }
+    if (meta.error) {
+      extra += `<div class="meta">${meta.code ? "错误码：" + esc(meta.code) : ""}</div>`;
+      extra += `<div class="approve"><b>下一步建议</b>：${esc(failureHint(meta))}<div class="btn-row"><button class="btn" data-act="fill-retry" data-idx="${idx}">把上一条问题填回输入框</button></div></div>`;
+    }
+    const chips = usageChips(meta);
+    inner += (chips ? `<div class="meta">${chips}</div>` : "") + traceHtml(meta) + extra;
+  }
+  return `<div class="msg-row ${role}" data-idx="${idx}"><div class="msg-col">${inner}</div>${role === "user" ? '<div class="avatar me">你</div>' : '<div class="avatar ai">M</div>'}</div>`;
+}
+function welcomeHtml() {
+  const w = state.ws; if (!w) return "";
+  const warns = (w.warnings || []).length ? `<div class="warnbox"><b>真实状态提醒</b><ul>${w.warnings.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  const names = new Set(w.tools.map(t => t.name));
+  const prompts = [];
+  if (names.has("search_news")) prompts.push(["📰", "搜索今天关于人工智能的新闻", "真实新闻检索"]);
+  if (names.has("calculator")) prompts.push(["🧮", "用计算器算一下 (128*37 + 956) / 4", "真实计算"]);
+  if (names.has("current_time")) prompts.push(["🕒", "现在几点了？", "真实系统时间"]);
+  if (names.has("list_files")) prompts.push(["📁", "列一下我的工作区里有哪些文件", "真实本地文件"]);
+  if (!prompts.length) prompts.push(["💬", "介绍一下你能用当前工具帮我做什么", "开始对话"]);
+  return `<div class="welcome">
+    <div class="eyebrow">MCP HARNESS · 真实数据</div>
+    <h1>把 MCP 工具，变成你的 AI 工作台。</h1>
+    <p class="desc">这不是一个“只有聊天框”的页面：开启 Agent 模式后，模型会自己选择工具、按策略调用、把结果回填并继续推理；你能看到每一步真实调用和成本。也可以把右侧「连接」里的配置复制到你的 MCP 客户端。</p>
+    <div class="stat-grid">
+      <div class="stat"><b>${esc((w.profile.icon || "") + " " + w.profile.name)}</b><span>当前模式 · ${esc(w.profile.code)}</span></div>
+      <div class="stat"><b>${w.ready.model ? esc(w.model_options[0].value) : "未配置"}</b><span>真实模型</span></div>
+      <div class="stat"><b>${w.tools.length} 个</b><span>真实工具</span></div>
+      <div class="stat"><b>${w.usage.requests} 次</b><span>近 7 日请求</span></div>
+    </div>
+    <div class="usage-line">近 7 日真实用量：${w.usage.tokens_input}→${w.usage.tokens_output} tokens · ¥${fmtCost(w.usage.cost)} · 工具调用 ${w.usage.tool_calls} 次 · 缓存命中 ${w.usage.cache_hits} 次</div>
+    ${warns}
+    ${w.ready.model ? "" : `<div class="copy-row"><a class="btn primary" href="/admin-ui/">去管理后台配置真实模型 →</a><span class="muted small">模型通道填好真实 API Key 后，回到这里点「刷新」</span></div>`}
+    <div class="prompt-grid">${prompts.map(p => `<button class="prompt-btn" data-prompt="${esc(p[1])}"><span>${p[0]}</span><span><b>${esc(p[2])}</b><br>${esc(p[1])}</span></button>`).join("")}</div>
+  </div>`;
+}
+function renderChat() {
+  const th = currentThread();
+  $("threadTitle").textContent = th ? (th.title || "新对话") : "新对话";
+  if (!th || !th.messages.length) { $("chatScroll").innerHTML = welcomeHtml(); return; }
+  $("chatScroll").innerHTML = th.messages.map((m, i) => messageHtml(m, i)).join("");
+  requestAnimationFrame(() => { const sc = $("chatScroll"); sc.scrollTop = sc.scrollHeight; });
+}
+
+/* ================= 发送 / Agent 环 ================= */
+function buildContext(th) {
+  return th.messages.filter(m => (m.role === "user" || m.role === "assistant") && m.content && !m.meta?.thinking)
+    .map(m => ({role: m.role, content: m.content})).slice(-16);
+}
+function applyAgentResult(assistant, data) {
+  const steps = data.steps || [];
+  const lastModel = [...steps].reverse().find(s => s.type === "model") || {};
+  assistant.meta = {
+    mode: "agent", status: data.status || "unknown", steps: steps,
+    usage: data.usage || null, cost: data.cost, request_id: data.request_id,
+    latency_ms: data.latency_ms, tools_selected: data.tools_selected || [],
+    tool_recommendation: data.tool_recommendation || [],
+    provider: lastModel.provider || "", model: lastModel.model || "",
+    cache: steps.some(s => s.cache === "hit") ? "hit" : (steps.some(s => s.cache === "miss") ? "miss" : undefined),
+  };
+  if (data.status === "completed") {
+    assistant.content = data.output_text || "（模型没有返回文本）";
+  } else if (data.status === "requires_confirmation") {
+    assistant.content = "模型请求执行一个需要人工确认的高风险操作。确认后才会真实执行；我还没有替你点击确认。";
+    assistant.meta.pending = data.pending || {};
+  } else if (data.status === "max_steps") {
+    assistant.content = data.output_text || "已到达最大步数仍未完成。可以增加步数，或把任务拆小后重试。";
+    assistant.meta.note = data.message || "";
+  } else {
+    assistant.content = data.output_text || data.message || "（未返回文本）";
+  }
+}
+async function sendMessage(textOverride) {
+  if (state.busy) return;
+  const text = (textOverride !== undefined ? textOverride : $("input").value).trim(); if (!text) return;
+  if (!state.model) { toast("当前没有可用的真实模型：请先在管理后台配置真实 API Key，然后刷新。", false); setView("connect"); return; }
+  const th = ensureThread();
+  th.messages.push({role:"user", content:text});
+  if ((th.title || "新对话") === "新对话") th.title = text.replace(/\s+/g, " ").slice(0, 24);
+  // 上下文必须包含本轮刚输入的用户消息（在加入占位 assistant 之前取）
+  const context = th.messages
+    .filter(m => (m.role === "user" || m.role === "assistant") && m.content && !(m.meta && m.meta.thinking))
+    .map(m => ({role: m.role, content: m.content})).slice(-16);
+  const assistant = {role:"assistant", content:"", meta:{thinking:true}};
+  th.messages.push(assistant);
+  th.updatedAt = Date.now(); state.busy = true; $("input").value = ""; autoGrow($("input"));
+  persistThreads(); renderThreads(); renderChat(); setBusyUI();
+  try {
+    if ($("agentMode").checked) {
+      const r = await api("/v1/agents/run", {method:"POST", body: JSON.stringify({
+        model: state.model, messages: context, auto_tools: $("autoTools").checked,
+        max_steps: Number($("maxSteps").value || 4),
+      })});
+      applyAgentResult(assistant, r.data);
+    } else {
+      const r = await api("/v1/chat/completions", {method:"POST", body: JSON.stringify({model: state.model, messages: context})});
+      const data = r.data;
+      assistant.content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "（空响应）";
+      assistant.meta = {
+        mode:"chat", status:"completed", usage:data.usage, model:data.model,
+        provider: r.headers.get("X-Gateway-Provider") || "",
+        cache: r.headers.get("X-Gateway-Cache") || undefined,
+        cost: r.headers.get("X-Gateway-Cost") || undefined,
+        request_id: r.headers.get("X-Request-Id") || "",
+      };
+    }
+  } catch (e) {
+    assistant.content = "请求失败：" + e.message; assistant.meta = {error:true, code:e.code || "", status:e.status || 0, message:e.message};
+  } finally {
+    state.busy = false; delete assistant.meta.thinking; th.updatedAt = Date.now();
+    persistThreads(); renderThreads(); renderChat(); setBusyUI(); $("input").focus();
+  }
+}
+function setBusyUI() {
+  $("sendBtn").disabled = state.busy;
+  $("sendBtn").textContent = state.busy ? "…" : "➤";
+  $("input").disabled = state.busy;
+}
+
+/* ================= 人工确认 / 继续 ================= */
+async function confirmPending(idx) {
+  const th = currentThread(); if (!th) return;
+  const msg = th.messages[idx]; const p = msg && msg.meta && msg.meta.pending; if (!p || p.confirmed) return;
+  const body = {tool:p.tool, action:p.action || "query", params:p.params || {}, confirm_token:p.confirm_token};
+  if (p.approval_id) body.approval_id = p.approval_id;
+  try {
+    const r = await api("/v1/tools/confirm", {method:"POST", body: JSON.stringify(body)});
+    p.confirmed = true; p.confirmResult = r.data; msg.meta.confirmation = {ok:true, result:r.data};
+    toast("已确认真实执行：" + p.tool);
+  } catch (e) { msg.meta.confirmation = {ok:false, error:e.message}; toast("确认失败：" + e.message, false); }
+  th.updatedAt = Date.now(); persistThreads(); renderChat();
+}
+function dismissPending(idx) {
+  const th = currentThread(); if (!th) return; const msg = th.messages[idx];
+  if (msg && msg.meta && msg.meta.pending) { msg.meta.pending.dismissed = true; msg.meta.pending.confirmed = true; msg.meta.dismissed = true; persistThreads(); renderChat(); }
+}
+async function continueAfterConfirm(idx) {
+  const th = currentThread(); if (!th || state.busy) return; const msg = th.messages[idx];
+  const p = msg.meta.pending; const conf = msg.meta.confirmation; if (!p || !conf || !conf.ok) return;
+  if (!state.model) { toast("当前没有真实模型，无法继续", false); return; }
+  const result = (conf.result && conf.result.result !== undefined) ? conf.result.result : conf.result;
+  const resume = (p.resume_messages || []).concat([{role:"tool", tool_call_id:p.tool_call_id || "", content: JSON.stringify(result)}]);
+  if (!resume.length) { toast("这次调用没有可恢复的上下文，请直接继续对话", false); return; }
+  const assistant = {role:"assistant", content:"", meta:{thinking:true}};
+  th.messages.push(assistant); msg.meta.continued = true; th.updatedAt = Date.now(); state.busy = true;
+  persistThreads(); renderChat(); setBusyUI();
+  try {
+    const r = await api("/v1/agents/run", {method:"POST", body: JSON.stringify({
+      model: state.model, messages: resume, tools: p.tools_selected || [], auto_tools: false, max_steps: 4,
+    })});
+    applyAgentResult(assistant, r.data);
+  } catch (e) { assistant.content = "继续失败：" + e.message; assistant.meta = {error:true, code:e.code || "", status:e.status || 0, message:e.message}; }
+  finally { delete assistant.meta.thinking; state.busy = false; th.updatedAt = Date.now(); persistThreads(); renderThreads(); renderChat(); setBusyUI(); }
+}
+
+/* ================= 工具箱 ================= */
+function renderTools() {
+  const w = state.ws; if (!w) return;
+  const warns = (w.warnings || []).filter(x => !x.includes("真实模型通道"));
+  $("toolsWarnings").innerHTML = warns.length ? `<div class="warnbox"><b>真实状态</b><ul>${warns.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  $("toolsSummary").textContent = `真实工具 ${w.tools.length} 个` + (w.hidden.demo_tools ? ` · 已隐藏 ${w.hidden.demo_tools} 个演示工具` : "") + ` · 当前 Key：${w.identity.display}`;
+  const grid = $("toolGrid");
+  if (!w.tools.length) {
+    grid.innerHTML = `<div class="card" style="grid-column:1/-1"><h3>还没有可见的真实工具</h3><p class="notice">请在管理后台「策略配置 / 工具」中启用真实工具，或接入真实 MCP Server；演示工具即使存在也不会在此展示。</p></div>`;
+    return;
+  }
+  grid.innerHTML = w.tools.map(t => {
+    const risk = String(t.risk_level || "low").toLowerCase();
+    const inputProps = Object.keys((t.input_schema && t.input_schema.properties) || {});
+    return `<div class="tool-card">
+      <h4><span class="mono">${esc(t.name)}</span><span class="risk ${esc(risk)}">${esc(risk)}</span>${t.needs_confirmation ? '<span class="risk medium">可能需确认</span>' : ''}</h4>
+      <div class="desc">${esc(t.description || "没有描述")}</div>
+      <div class="small muted">动作：${esc((t.actions || []).join(" / ") || "未配置")} · 来源：${esc(t.server || "local")} · ¥${fmtCost(t.cost_per_call)}/次${inputProps.length ? " · 参数：" + esc(inputProps.join("、")) : ""}</div>
+      <div class="foot"><button class="btn" data-act="try-tool" data-tool="${esc(t.name)}">让 AI 用这个工具</button><button class="btn" data-act="copy-tool" data-tool="${esc(t.name)}">复制工具名</button></div>
+    </div>`;
+  }).join("");
+}
+async function tryTool(name) {
+  const t = state.ws.tools.find(x => x.name === name); if (!t) return;
+  setView("chat");
+  const input = $("input");
+  input.value = `请用 ${name} 工具帮我完成：${t.description || t.name}`;
+  autoGrow(input); input.focus();
+  toast("已填入提示，你可以改成自己的真实任务后发送");
+}
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopy(text));
+  return Promise.resolve(fallbackCopy(text));
+}
+function fallbackCopy(text) {
+  const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.left = "-9999px";
+  document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch(e) {} ta.remove(); return ok;
+}
+
+/* ================= 连接 ================= */
+function configText(kind) {
+  const w = state.ws; if (!w) return "";
+  const key = $("includeKey").checked ? (state.key || "") : "<你的网关 Key>";
+  const env = {GW_MCP_URL: w.mcp.url, GW_MCP_API_KEY: key};
+  if (kind === "stdio") {
+    return JSON.stringify({mcpServers: {"my-ai-gateway": {
+      command: w.mcp.bridge.python, args: [w.mcp.bridge.script], env
+    }}}, null, 2);
+  }
+  if (kind === "http") {
+    return JSON.stringify({mcpServers: {"my-ai-gateway": {
+      type: "http", url: w.mcp.url, headers: {Authorization: "Bearer " + key}
+    }}}, null, 2);
+  }
+  return `claude mcp add --transport http my-ai-gateway "${w.mcp.url}" --header "Authorization: Bearer ${key}"`;
+}
+function renderCfg() {
+  $("configBox").textContent = configText(state.cfg);
+  $("cfgNote").textContent = state.cfg === "stdio" ? "stdio 桥会启动本机 Python 进程，只做真实 HTTP 转发" : (state.cfg === "http" ? "适用于支持 Streamable HTTP + header 的客户端" : "在终端运行；按客户端版本提示可能需要调整参数");
+}
+function renderConnect() {
+  const w = state.ws; if (!w) return;
+  $("connectWarnings").innerHTML = (w.warnings || []).length ? `<div class="warnbox"><b>真实状态</b><ul>${w.warnings.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  $("testUrl").textContent = w.mcp.url;
+  $("connInfo").innerHTML = `
+    <dt>MCP 地址</dt><dd class="mono">${esc(w.mcp.url)}</dd>
+    <dt>传输</dt><dd>${esc(w.mcp.transport)}</dd>
+    <dt>协议版本</dt><dd>${esc(w.mcp.protocol)} · 服务端 ${esc(w.mcp.server_info.name)} ${esc(w.mcp.server_info.version)}</dd>
+    <dt>鉴权</dt><dd>${esc(w.mcp.auth)}</dd>
+    <dt>你的身份</dt><dd>${esc(w.identity.display)}（${esc(w.identity.kind)}）</dd>
+    <dt>stdio 桥</dt><dd class="mono">${esc(w.mcp.bridge.python)}<br>${esc(w.mcp.bridge.script)}</dd>`;
+  $("includeKey").checked = true;
+  $("mcpTestResult").innerHTML = "";
+  $("modelTestResult").innerHTML = "";
+  const list = $("modelStatus");
+  list.innerHTML = (w.models || []).map(m => {
+    const cls = m.state === "ready" ? "state-ready" : (m.state === "demo" ? "state-demo" : "state-unconfigured");
+    const label = m.state === "ready" ? "真实可用" : (m.state === "demo" ? "演示通道 · 已隐藏" : "未配置真实 Key");
+    return `<div class="model-row"><b>${esc(m.name)}</b><span class="mono">${esc(m.provider)}/${esc(m.model)}</span>
+      <span class="state ${cls}">${esc(label)}</span>${m.reason ? `<span class="muted small">${esc(m.reason)}</span>` : ""}</div>`;
+  }).join("") || '<div class="muted small">没有已启用的模型通道。请到管理后台「模型通道」添加。</div>';
+  $("modelTestBtn").disabled = !(w.ready.model);
+  renderCfg();
+}
+async function runMcpTest() {
+  const box = $("mcpTestResult"); box.innerHTML = '<span class="muted">正在真实握手…</span>'; $("mcpTestBtn").disabled = true;
+  const rows = []; const t0 = performance.now();
+  try {
+    const init = await mcpRpc("initialize", {protocolVersion: state.ws.mcp.protocol, capabilities: {}, clientInfo: {name: "my-mcp-harness", version: state.ws.version}}, 1);
+    rows.push(`<div class="test-row"><span class="okmark">✓</span><div><b>initialize</b> · 服务端 ${esc(init.serverInfo && init.serverInfo.name)} ${esc(init.serverInfo && init.serverInfo.version)} · protocol ${esc(init.protocolVersion)}</div></div>`);
+    try { await fetch("/mcp", {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+state.key}, body: JSON.stringify({jsonrpc:"2.0", method:"notifications/initialized"})}); } catch(e) {}
+    const list = await mcpRpc("tools/list", {}, 2); const names = (list.tools || []).map(t => t.name);
+    rows.push(`<div class="test-row"><span class="okmark">✓</span><div><b>tools/list</b> · 返回 ${names.length} 个真实工具：${esc(names.join("、") || "（空）")}</div></div>`);
+    if (names.length !== state.ws.tools.length) rows.push(`<div class="test-row"><span class="errorn">!</span><div>注意：MCP 返回 ${names.length} 个工具，工作区列表为 ${state.ws.tools.length} 个（可能受当前身份绑定工具影响）。</div></div>`);
+    $("mcpTestResult").innerHTML = rows.join("") + `<div class="usage-line">真实耗时 ${Math.round(performance.now() - t0)} ms · 这是刚刚的实时握手结果。</div>`;
+    toast("MCP 真实连接测试通过：" + names.length + " 个工具");
+  } catch (e) {
+    $("mcpTestResult").innerHTML = rows.join("") + `<div class="test-row"><span class="errorn">✗</span><div><b>连接失败</b>：${esc(e.message)}${e.code ? "（code " + esc(e.code) + "）" : ""}</div></div><div class="usage-line">没有伪造成功结果；请检查 Key 与网关状态。</div>`;
+    toast("MCP 连接失败：" + e.message, false);
+  } finally { $("mcpTestBtn").disabled = false; }
+}
+async function runModelTest() {
+  if (!state.model) return;
+  const box = $("modelTestResult"); box.innerHTML = '<span class="muted">正在发起一次真实、极小的模型调用…</span>'; $("modelTestBtn").disabled = true;
+  const t0 = performance.now();
+  try {
+    const r = await api("/v1/chat/completions", {method:"POST", body: JSON.stringify({model: state.model, messages:[{role:"user",content:"ping"}], max_tokens:1, temperature:0})});
+    const d = r.data; const u = d.usage || {};
+    box.innerHTML = `<div class="test-row"><span class="okmark">✓</span><div><b>真实模型连通</b> · ${esc(d.model || state.model)} · HTTP ${r.status} · ${Math.round(performance.now() - t0)} ms · ${esc(u.prompt_tokens || 0)}→${esc(u.completion_tokens || 0)} tokens${r.headers.get("X-Gateway-Cost") ? " · 估算 ¥" + esc(r.headers.get("X-Gateway-Cost")) : ""}</div></div>
+      <div class="usage-line">模型返回：${esc((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "（空）").slice(0,120)} · 这次调用已记入网关计费与审计。</div>`;
+    toast("真实模型连通");
+  } catch (e) {
+    box.innerHTML = `<div class="test-row"><span class="errorn">✗</span><div><b>真实模型调用失败</b>：${esc(e.message)}</div></div><div class="usage-line">没有使用模拟响应回退。</div>`;
+    toast("真实模型调用失败：" + e.message, false);
+  } finally { $("modelTestBtn").disabled = !(state.ws.ready.model); }
+}
+
+/* ================= 导航 / 事件 ================= */
+function setView(v) {
+  state.view = v;
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+  document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + v));
+  if (location.hash !== "#" + v) { try { history.replaceState(null, "", "#" + v); } catch(e) {} }
+  if (v === "chat") setTimeout(() => $("input").focus(), 30);
+}
+function autoGrow(ta) { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; }
+function bind() {
+  $("authForm").addEventListener("submit", (e) => { e.preventDefault(); login($("authKey").value); });
+  $("logoutBtn").addEventListener("click", () => {
+    localStorage.removeItem(LS_KEY); state.key = ""; state.ws = null; state.threads = []; state.currentId = null;
+    $("app").classList.add("hidden"); $("authScreen").classList.remove("hidden"); $("authKey").value = ""; $("authError").textContent = "";
+  });
+  $("refreshBtn").addEventListener("click", () => refreshWorkspace());
+  $("toolsRefresh").addEventListener("click", () => refreshWorkspace());
+  $("newChatBtn").addEventListener("click", () => { state.currentId = null; setView("chat"); renderThreads(); renderChat(); setTimeout(() => $("input").focus(), 30); });
+  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+  $("threadList").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]"); if (del) { e.stopPropagation(); const id = del.dataset.del; state.threads = state.threads.filter(t => t.id !== id); if (state.currentId === id) state.currentId = state.threads.length ? state.threads[0].id : null; persistThreads(); renderThreads(); renderChat(); return; }
+    const item = e.target.closest(".thread"); if (item) { state.currentId = item.dataset.tid; setView("chat"); renderThreads(); renderChat(); }
+  });
+  $("chatScroll").addEventListener("click", (e) => {
+    const p = e.target.closest("[data-prompt]"); if (p) { $("input").value = p.dataset.prompt; autoGrow($("input")); $("input").focus(); return; }
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const idx = Number(b.dataset.idx); const act = b.dataset.act;
+    if (act === "confirm") confirmPending(idx);
+    else if (act === "dismiss") dismissPending(idx);
+    else if (act === "continue") continueAfterConfirm(idx);
+    else if (act === "fill-retry") {
+      const th = currentThread();
+      const prev = th && th.messages.slice(0, idx).reverse().find(m => m.role === "user");
+      if (prev) { $("input").value = prev.content; autoGrow($("input")); $("input").focus(); }
+    }
+  });
+  $("toolGrid").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    if (b.dataset.act === "try-tool") tryTool(b.dataset.tool);
+    if (b.dataset.act === "copy-tool") { const ok = await copyText(b.dataset.tool); toast(ok ? "已复制工具名" : "复制失败", ok); }
+  });
+  $("sendBtn").addEventListener("click", () => sendMessage());
+  $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+  $("input").addEventListener("input", () => autoGrow($("input")));
+  $("agentMode").addEventListener("change", () => { state.prefs.agentMode = $("agentMode").checked; savePrefs(); syncModeControls(); });
+  $("autoTools").addEventListener("change", () => { state.prefs.autoTools = $("autoTools").checked; savePrefs(); });
+  $("maxSteps").addEventListener("change", () => { state.prefs.maxSteps = Number($("maxSteps").value); savePrefs(); });
+  $("modelSelect").addEventListener("change", () => { state.model = $("modelSelect").value; localStorage.setItem("gw_harness_model", state.model); });
+  $("cfgTabs").addEventListener("click", (e) => { const b = e.target.closest(".cfg-tab"); if (!b) return; state.cfg = b.dataset.cfg; document.querySelectorAll(".cfg-tab").forEach(x => x.classList.toggle("active", x === b)); renderCfg(); });
+  $("includeKey").addEventListener("change", renderCfg);
+  $("copyCfgBtn").addEventListener("click", async () => { const ok = await copyText(configText(state.cfg)); toast(ok ? "配置已复制" : "复制失败，请手动选择", ok); });
+  $("downloadCfgBtn").addEventListener("click", () => {
+    const blob = new Blob([configText(state.cfg)], {type:"application/json"}); const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = state.cfg === "stdio" ? "mcp-gateway-stdio.json" : "mcp-gateway-http.json";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast("配置已下载");
+  });
+  $("mcpTestBtn").addEventListener("click", runMcpTest);
+  $("modelTestBtn").addEventListener("click", runModelTest);
+}
+
+/* ================= 启动 ================= */
+(async function init() {
+  loadPrefs(); bind();
+  state.key = localStorage.getItem(LS_KEY) || localStorage.getItem("gw_agent_key") || "";
+  if (!state.key) { showAuth(); return; }
+  try {
+    $("authError").textContent = "正在读取真实工作区…";
+    await loadWorkspace();
+    $("authScreen").classList.add("hidden"); $("app").classList.remove("hidden");
+  } catch (e) { showAuth("无法进入：" + e.message); }
+})();
+</script>
+</body>
+</html>

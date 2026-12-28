@@ -1,0 +1,32 @@
+# 便携模式：单副本 + SQLite + 内存缓存
+# 用法：helm install gw deploy/helm/ai-gateway -f values-portable.yaml
+
+replicaCount: 1
+
+database:
+  mode: sqlite
+  sqlitePath: /app/data/gateway.db
+
+redis:
+  enabled: false
+
+persistence:
+  enabled: true
+  size: 2Gi
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+waitForDependencies:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

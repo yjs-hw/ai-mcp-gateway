@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Gateway · 安全中心</title>
+<style>
+  :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#60a5fa; --ok:#34d399; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.7; }
+  header { padding:20px 28px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; }
+  header .brand { font-weight:700; font-size:18px; }
+  header .sub { color:var(--muted); font-size:13px; }
+  header .spacer { flex:1; }
+  header a { color:var(--accent); text-decoration:none; font-size:13px; }
+  main { max-width:1080px; margin:0 auto; padding:26px 20px 60px; }
+  h1 { font-size:23px; margin-bottom:4px; }
+  h1 span { color:var(--accent); }
+  .lead { color:var(--muted); font-size:13px; margin-bottom:18px; }
+  .keybar { display:flex; gap:8px; margin-bottom:18px; }
+  input { flex:1; background:#0b1220; border:1px solid var(--line); color:var(--text); padding:9px 12px; border-radius:8px; outline:none; font-size:13px; }
+  input:focus { border-color:var(--accent); }
+  button { background:#2563eb; color:#fff; border:0; border-radius:8px; padding:9px 16px; font-size:13px; cursor:pointer; white-space:nowrap; }
+  button:hover { background:#1d4ed8; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  button.danger { background:#b91c1c; }
+  button.warn { background:#b45309; }
+  button.sm { padding:5px 10px; font-size:12px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  .card h2 { font-size:14px; margin-bottom:10px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:5px 0; border-bottom:1px solid #263244; }
+  .kv:last-child { border-bottom:0; }
+  .kv b { font-weight:500; color:var(--muted); }
+  code, pre { font-family:ui-monospace,Consolas,monospace; }
+  code { color:#93c5fd; font-size:12px; }
+  pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; font-size:12px; color:#cbd5e1; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid #263244; }
+  th { color:var(--muted); font-weight:500; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:99px; font-size:11px; }
+  .good { background:#064e3b; color:var(--ok); }
+  .bad { background:#450a0a; color:var(--bad); }
+  .warnb { background:#451a03; color:var(--warn); }
+  .banner { display:none; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; }
+  .banner.err { display:block; background:#450a0a; color:#fecaca; }
+  .banner.ok { display:block; background:#064e3b; color:#a7f3d0; }
+  footer { color:#475569; font-size:12px; text-align:center; margin-top:28px; }
+  a { color:var(--accent); }
+  .muted { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">AI Gateway</div>
+    <div class="sub">v1.2 安全中心 · 加密 / 密钥轮换 / MCP 授权</div>
+  </div>
+  <div class="spacer"></div>
+  <a href="/admin-ui/">← 返回管理后台</a>
+</header>
+
+<main>
+  <h1>安全<span>中心</span></h1>
+  <p class="lead">AES-256-GCM 信封加密 · HKDF-SHA256 域分离 · 主密钥指纹与敏感字段盘点 · 一键重加密 / 租户 Key 轮换 · MCP OAuth 2.0 短期令牌。</p>
+
+  <div id="banner" class="banner"></div>
+  <div class="keybar">
+    <input id="adminKey" type="password" placeholder="粘贴管理员 Key（admin_key.txt）" />
+    <button onclick="saveKey()">连接</button>
+    <button class="ghost" onclick="load()">刷新</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🔐 加密底座</h2>
+      <div id="cryptoKv"><span class="muted">等待加载…</span></div>
+      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="warn sm" onclick="rekey()">重加密敏感字段（rekey）</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>🎫 MCP OAuth 2.0 机器令牌</h2>
+      <div id="oauthKv"><span class="muted">等待加载…</span></div>
+      <pre>POST /oauth/token
+grant_type=client_credentials
+client_id=&lt;租户 ID 或 API Key&gt;
+client_secret=&lt;租户 Secret&gt;
+scope=mcp:read mcp:tools</pre>
+    </div>
+    <div class="card">
+      <h2>🛡️ 传输层（TLS）</h2>
+      <div id="tlsKv"><span class="muted">等待加载…</span></div>
+      <pre>GATEWAY_TLS=1 python -m gateway.server
+# 或：python -m gateway.security.tls ensure</pre>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2>📦 敏感字段盘点</h2>
+    <p class="muted" style="margin-bottom:10px;">密文 v2 表示已使用当前主密钥的 AES-256-GCM 信封格式；legacy_v1 / plaintext 为待迁移项。</p>
+    <div style="overflow:auto;">
+      <table>
+        <thead><tr><th>表.字段</th><th>行数</th><th>v2 密文</th><th>旧版密文</th><th>明文</th><th>密钥版本</th></tr></thead>
+        <tbody id="fieldsBody"><tr><td colspan="6" class="muted">等待加载…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>👥 租户 API Key 轮换</h2>
+    <p class="muted" style="margin-bottom:10px;">轮换后旧 Key 立即失效；新 Key 只显示一次，请立即更新调用方。</p>
+    <div id="tenantBox"><span class="muted">等待加载…</span></div>
+  </div>
+
+  <footer>AI Gateway v1.2 · 所有接口仅同源管理员可访问 · 详见 docs/security_upgrade.md</footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let adminKey = localStorage.getItem("gw_admin_key") || "";
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function banner(text, kind) {
+  const b = $("banner");
+  b.className = "banner " + (kind || "err");
+  b.textContent = text || "";
+  if (!text) b.className = "banner";
+}
+async function api(path, opts = {}) {
+  const headers = Object.assign({"X-Admin-Key": adminKey, "Content-Type": "application/json"}, opts.headers || {});
+  const r = await fetch(path, Object.assign({}, opts, {headers}));
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) {
+    const msg = (body && body.error && body.error.message) || ("请求失败 HTTP " + r.status);
+    throw new Error(msg);
+  }
+  return body;
+}
+function saveKey() {
+  adminKey = $("adminKey").value.trim();
+  if (!adminKey) return banner("请先粘贴管理员 Key");
+  localStorage.setItem("gw_admin_key", adminKey);
+  load();
+}
+function kv(rows) {
+  return rows.map(([k, v]) => `<div class="kv"><b>${esc(k)}</b><span>${v}</span></div>`).join("");
+}
+async function load() {
+  if (!adminKey) { banner("请先输入管理员 Key"); return; }
+  banner("");
+  try {
+    const d = await api("/admin/security/encryption");
+    $("cryptoKv").innerHTML = kv([
+      ["算法", esc(d.algorithm || "-")],
+      ["KDF", esc(d.kdf || "-")],
+      ["当前主密钥 ID", `<code>${esc(d.current_key_id || "-")}</code>`],
+      ["密钥来源", esc(d.key_source || "-")],
+      ["可用密钥版本", (d.available_key_ids || []).map(k => `<code>${esc(k)}</code>`).join(" ")],
+      ["待迁移项", d.needs_rekey ? '<span class="badge warnb">需要 rekey</span>' : '<span class="badge good">已全部加密</span>'],
+      ["v2 / v1 / 明文", `${(d.totals||{}).encrypted_v2||0} / ${(d.totals||{}).legacy_v1||0} / ${(d.totals||{}).plaintext||0}`],
+    ]);
+    $("oauthKv").innerHTML = kv([
+      ["状态", d.oauth.enabled ? '<span class="badge good">已开启</span>' : '<span class="badge bad">已关闭</span>'],
+      ["Token 端点", `<code>${esc(d.oauth.token_endpoint)}</code>`],
+      ["有效期", `${esc(d.oauth.token_ttl)} 秒`],
+      ["授权流", esc((d.oauth.grant_types || []).join(", "))],
+      ["Scope", (d.oauth.scopes || []).map(esc).join(" / ")],
+      ["资源元数据", `<code>${esc(d.oauth.metadata_url)}</code>`],
+    ]);
+    $("tlsKv").innerHTML = kv([
+      ["状态", d.tls.enabled ? '<span class="badge good">已启用</span>' : '<span class="badge warnb">HTTP（可一键启用）</span>'],
+      ["证书目录", esc(d.tls.cert_dir || "certs")],
+    ]);
+    $("fieldsBody").innerHTML = (d.fields || []).map(f => `<tr>
+      <td><code>${esc(f.table)}.${esc(f.field)}</code>${f.hash_index ? ' <span class="badge good">哈希索引</span>' : ''}</td>
+      <td>${f.rows}</td><td>${f.encrypted_v2}</td><td>${f.legacy_v1}</td><td>${f.plaintext}</td>
+      <td>${Object.keys(f.key_ids || {}).map(k => `<code>${esc(k)}</code>`).join(" ") || "-"}</td>
+    </tr>`).join("");
+
+    const tenants = await api("/admin/tenants");
+    $("tenantBox").innerHTML = tenants.length ? `<table><thead><tr><th>租户</th><th>Rate Limit</th><th>Quota</th><th></th></tr></thead><tbody>` +
+      tenants.map(t => `<tr><td>${esc(t.name)}</td><td>${t.rate_limit}/分</td><td>${t.quota_used}/${t.quota_limit}</td>
+        <td><button class="sm warn" onclick="rotateTenant('${esc(t.id)}','${esc(t.name).replace(/'/g,"\\'")}')">轮换 Key</button></td></tr>`).join("") +
+      "</tbody></table>" : '<span class="muted">暂无租户</span>';
+  } catch (e) {
+    banner(e.message);
+  }
+}
+async function rekey() {
+  if (!confirm("将把所有敏感字段重加密为当前主密钥的 AES-256-GCM v2 密文，是否继续？")) return;
+  try {
+    const r = await api("/admin/security/rekey", {method:"POST", body: JSON.stringify({confirm:true, apply:true})});
+    banner(`重加密完成：更新 ${r.updated} 处，跳过占位符 ${r.skipped} 处`, "ok");
+    load();
+  } catch (e) { banner(e.message); }
+}
+async function rotateTenant(id, name) {
+  if (!confirm(`确认轮换租户「${name}」的 API Key？旧 Key 将立即失效。`)) return;
+  try {
+    const r = await api("/admin/security/rotate-tenant-key/" + encodeURIComponent(id), {method:"POST"});
+    try { await navigator.clipboard.writeText(r.api_key); } catch (e) {}
+    alert("新 API Key（已尝试复制到剪贴板，只显示一次）：\n\n" + r.api_key + "\n\n旧 Key 已立即失效。");
+    load();
+  } catch (e) { banner(e.message); }
+}
+$("adminKey").value = adminKey;
+if (adminKey) load();
+</script>
+</body>
+</html>

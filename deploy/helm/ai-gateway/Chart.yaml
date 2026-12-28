@@ -1,0 +1,13 @@
+apiVersion: v2
+name: ai-gateway
+description: MCP 感知的 AI 智能网关（模型路由 / 工具治理 / 涉密控制 / 审计）
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - ai-gateway
+  - mcp
+  - llm
+  - governance
+maintainers:
+  - name: AI Gateway

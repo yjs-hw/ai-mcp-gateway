@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>目标群体模式 · AI Gateway</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0b1220;--card:#111c30;--line:#22324d;--txt:#e2e8f0;--sub:#94a3b8;--accent:#60a5fa;--green:#34d399;--amber:#fbbf24}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--txt);padding:28px;line-height:1.6}
+a{color:var(--accent);text-decoration:none}
+.wrap{max-width:1260px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:22px}
+h1{font-size:26px;letter-spacing:.5px}h1 span{color:var(--accent)}
+.sub{color:var(--sub);font-size:13px;margin-top:6px}
+.auth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input,select,button{font-family:inherit;font-size:13px;border-radius:8px;border:1px solid var(--line);background:#0f1a2c;color:var(--txt);padding:8px 10px}
+input{min-width:230px}
+button{cursor:pointer;background:#1d4ed8;border-color:#2563eb;color:#fff;font-weight:600}
+button.ghost{background:transparent;color:var(--sub);border-color:var(--line);font-weight:400}
+button:disabled{opacity:.5;cursor:not-allowed}
+.banner{padding:11px 14px;border-radius:10px;background:#12233c;border:1px solid var(--line);font-size:13px;margin-bottom:18px;color:var(--sub)}
+.banner b{color:var(--txt)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:14px 0 26px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:17px;display:flex;flex-direction:column;gap:7px;position:relative}
+.card.active{border-color:var(--accent);box-shadow:0 0 0 1px #60a5fa44,0 8px 30px #0008}
+.card .icon{font-size:24px}
+.card h2{font-size:17px}.tag{font-size:12px;color:var(--accent);background:#1e3a8a33;border:1px solid #1e40af;border-radius:99px;display:inline-block;padding:2px 9px;width:max-content}
+.card p{font-size:12.5px;color:var(--sub)}
+.card ul{list-style:none;font-size:12.5px;color:#cbd5e1;display:flex;flex-direction:column;gap:3px}
+.card ul li::before{content:"✦ ";color:var(--accent)}
+.card .foot{margin-top:auto;padding-top:8px;display:flex;gap:8px;align-items:center}
+.card .cur{font-size:12px;color:var(--green)}
+h3{font-size:18px;margin:24px 0 10px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:22px}
+.quiz{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
+.quiz label{font-size:12.5px;color:var(--sub);display:flex;flex-direction:column;gap:5px}
+.quiz .checks{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}
+.quiz .checks label{display:flex;flex-direction:row;align-items:center;gap:6px;color:var(--txt)}
+#rec{font-size:13px;margin-top:12px;color:var(--green)}
+.tablewrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:12.5px;min-width:960px}
+th,td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:center}
+th:first-child,td:first-child{text-align:left;padding-left:16px;width:270px}
+th{color:#cbd5e1;background:#0f1a2e;font-weight:600}
+th.active,td.active{background:#1d4ed822}
+td.on{color:var(--green)}td.optional{color:var(--amber)}td.off{color:#475569}
+.legend{font-size:12px;color:var(--sub);margin:9px 0 0}
+.footnote{font-size:12px;color:#64748b;margin-top:22px}
+.toast{position:fixed;right:22px;bottom:22px;background:#0f2a1f;border:1px solid #047857;color:#a7f3d0;padding:11px 16px;border-radius:9px;font-size:13px;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>🎯 目标群体<span>模式</span></h1>
+      <div class="sub">同一套 AI 网关核心，按目标群体的预算、运维能力与合规强度做合理功能配比。v1.5 · 一键切换 · 重启仍生效</div>
+    </div>
+    <div class="auth">
+      <input id="adminKey" type="password" placeholder="粘贴管理员 Key（admin_key.txt）" />
+      <button onclick="saveKey()">加载</button>
+      <a href="/admin-ui/" style="font-size:13px">← 返回控制台</a>
+    </div>
+  </header>
+  <div id="banner" class="banner">请粘贴管理员 Key 后加载模式。</div>
+
+  <div id="opsPanel" class="panel" style="display:none">
+    <h3 style="margin-top:0">控制台体检与五步就绪清单</h3>
+    <div id="readiness" style="font-size:13px;line-height:1.8"></div>
+    <div id="opsSummary" style="font-size:12px;color:var(--sub);margin-top:10px"></div>
+    <div class="quiz" style="margin-top:10px">
+      <button onclick="personalAccess()">🚀 进入我的个人工作台</button>
+      <button onclick="loadOps()">↻ 刷新检查</button>
+      <button class="ghost" onclick="clearCache()">清空响应 / 语义缓存</button>
+    </div>
+    <div style="font-size:11.5px;color:#64748b;margin-top:8px">首次进入会创建真实的「我的个人空间」租户，Key 只保存在当前浏览器；不会创建演示数据，也不会改动模型通道或工具策略。</div>
+    <div id="isolation" style="font-size:12px;color:var(--sub);margin-top:10px;line-height:1.8"></div>
+  </div>
+
+  <div id="quizPanel" class="panel" style="display:none">
+    <h3 style="margin-top:0">30 秒选模式</h3>
+    <div class="quiz">
+      <label>团队规模
+        <select id="team">
+          <option value="1">仅我一人 / 个人开发者</option>
+          <option value="2-10">2–10 人小微团队</option>
+          <option value="11-200">11–200 人中小企业</option>
+          <option value="200+">200 人以上</option>
+        </select>
+      </label>
+      <div class="checks">
+        <label><input type="checkbox" id="qClassified" /> 涉及涉密 / 强合规</label>
+        <label><input type="checkbox" id="qEdu" /> 高校 / 教学科研</label>
+        <label><input type="checkbox" id="qPlatform" /> 做多租户平台 / 渠道</label>
+      </div>
+      <button onclick="recommend()">推荐模式</button>
+    </div>
+    <div id="rec"></div>
+  </div>
+
+  <h3>六种目标群体模式</h3>
+  <div id="cards" class="cards"></div>
+
+  <div id="historyPanel" class="panel" style="display:none">
+    <h3 style="margin-top:0">模式变更历史与回滚</h3>
+    <div id="profileHistory" style="font-size:12.5px;line-height:1.7"></div>
+    <div style="font-size:11.5px;color:#64748b;margin-top:8px">回滚只恢复模式会改的运行时默认值，不触碰 ToolPolicy、租户自定义规则、模型通道与密钥；回滚本身也会写入历史与审计。</div>
+  </div>
+
+  <h3>能力分配矩阵</h3>
+  <div id="matrix" class="tablewrap"></div>
+  <div class="legend">● 默认开启　○ 可选（可在控制台/环境变量打开）　— 默认关闭；所有模式共享同一网关核心与 AI 能力，差异主要是默认安全基线、成本护栏与运维负担。</div>
+  <div class="footnote">切换模式会调整运行时默认值并持久化；涉及涉密模式的切换会同步涉密开关（并清空缓存）。建议先确认审计与审批策略。</div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+let adminKey = localStorage.getItem("gw_admin_key") || "";
+let data = null;
+const $ = id => document.getElementById(id);
+function toast(msg, ok=true) {
+  const t = $("toast"); t.textContent = msg;
+  t.style.background = ok ? "#0f2a1f" : "#3b1111";
+  t.style.borderColor = ok ? "#047857" : "#b91c1c";
+  t.style.color = ok ? "#a7f3d0" : "#fecaca";
+  t.style.display = "block"; setTimeout(()=>{t.style.display="none";}, 3200);
+}
+async function api(path, opts={}) {
+  const headers = Object.assign({"X-Admin-Key": adminKey, "Content-Type": "application/json"}, opts.headers || {});
+  const r = await fetch(path, Object.assign({}, opts, {headers}));
+  if (!r.ok) {
+    let m = "HTTP " + r.status;
+    try { const b = await r.json(); m = (b.error && b.error.message) || b.detail || m; } catch(e){}
+    throw new Error(m);
+  }
+  return await r.json();
+}
+function saveKey() {
+  const k = $("adminKey").value.trim();
+  if (!k) { toast("请先输入管理员 Key", false); return; }
+  adminKey = k; localStorage.setItem("gw_admin_key", k); load();
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function load() {
+  if (!adminKey) { $("banner").innerHTML = "请粘贴管理员 Key（admin_key.txt）后加载模式。"; return; }
+  try {
+    data = await api("/admin/profiles");
+    $("quizPanel").style.display = "block";
+    const active = data.profiles.find(p => p.active) || {};
+    $("banner").innerHTML = `当前生效模式：<b>${esc(active.icon)} ${esc(active.name)}</b>（${esc(active.code)}）· ${esc(active.tagline)}　<a href="/admin/profile" target="_blank">查看 JSON</a>`;
+    $("cards").innerHTML = data.profiles.map(p => `
+      <div class="card ${p.active ? "active" : ""}">
+        <div class="icon">${esc(p.icon)}</div>
+        <h2>${esc(p.name)} <span style="font-size:12px;color:#64748b;font-weight:400">${esc(p.code)}</span></h2>
+        <span class="tag">${esc(p.audience)}</span>
+        <p><b style="color:#cbd5e1">${esc(p.tagline)}</b><br>${esc(p.guidance)}</p>
+        <ul>${p.highlights.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        <div class="foot">
+          ${p.active ? `<span class="cur">● 当前生效</span>` : `<button onclick="applyProfile('${esc(p.code)}','${esc(p.name)}')">应用此模式</button>`}
+        </div>
+      </div>`).join("");
+    renderMatrix();
+    $("opsPanel").style.display = "block";
+    loadOps();
+    loadProfileHistory();
+  } catch (e) {
+    $("banner").innerHTML = "加载失败：" + esc(e.message);
+  }
+}
+function renderMatrix() {
+  const m = data.matrix, mark = {on:"●", optional:"○", off:"—"};
+  let h = "<table><thead><tr><th>能力 / 模式</th>" + m.profiles.map(c => `<th class="${c===data.active?"active":""}">${esc(m.names[c])}<br><span style="font-weight:400;color:#64748b">${esc(c)}</span></th>`).join("") + "</tr></thead><tbody>";
+  for (const r of m.rows) {
+    h += `<tr><td>${esc(r.label)}</td>` + m.profiles.map(c => `<td class="${r.states[c]} ${c===data.active?"active":""}" title="${r.states[c]}">${mark[r.states[c]] || r.states[c]}</td>`).join("") + "</tr>";
+  }
+  h += "</tbody></table>";
+  $("matrix").innerHTML = h;
+}
+async function applyProfile(code, name) {
+  let summary = "";
+  try {
+    const pv = await api(`/admin/profile/preview?profile=${encodeURIComponent(code)}`);
+    const diff = (pv.changes || []).slice(0, 10).map(c => `${c.key}: ${c.before} → ${c.after}`).join("\n");
+    summary = pv.change_count
+      ? `将修改 ${pv.change_count} 项运行时默认值：\n${diff}${pv.change_count > 10 ? "\n…" : ""}`
+      : "运行时默认值与当前一致。";
+  } catch (e) { summary = "未能获取影响预览：" + e.message; }
+  if (!confirm(`确认切换到「${name}」模式？\n\n${summary}\n\n不会修改 ToolPolicy，也不覆盖租户自定义规则；涉密模式会同步开关并清空缓存。`)) return;
+  try {
+    const res = await api("/admin/profile/apply", {method:"POST", body: JSON.stringify({profile: code, confirm: true})});
+    toast(`已切换到${res.profile.name}模式，已记录回滚快照`);
+    await load();
+  } catch (e) { toast("切换失败：" + e.message, false); }
+}
+async function recommend() {
+  const body = {
+    team_size: $("team").value,
+    classified: $("qClassified").checked,
+    education: $("qEdu").checked,
+    platform: $("qPlatform").checked,
+  };
+  try {
+    const r = await api("/admin/profile/recommend", {method:"POST", body: JSON.stringify(body)});
+    $("rec").innerHTML = `推荐：<b>${esc(r.name)}</b>（${esc(r.recommended)}）—— ${esc(r.reason)}　<button class="ghost" onclick="applyProfile('${esc(r.recommended)}','${esc(r.name)}')">一键应用</button>`;
+    $("rec").dataset.code = r.recommended;
+  } catch (e) { $("rec").textContent = "推荐失败：" + e.message; }
+}
+async function loadOps() {
+  try {
+    const [rd, pv, iso] = await Promise.all([
+      api("/admin/readiness"), api("/admin/privacy/summary"), api("/admin/isolation/report")
+    ]);
+    $("readiness").innerHTML = rd.steps.map(s => `
+      <div style="padding:4px 0;border-bottom:1px dashed #22324d">
+        <span style="color:${s.ok ? "var(--green)" : "var(--amber)"}">${s.ok ? "✓" : "○"}</span>
+        <b>${esc(s.label)}</b>
+        <span style="color:var(--sub)"> — ${esc(s.detail)}</span>
+        ${s.ok ? "" : `<div style="margin-left:20px;color:var(--sub)">下一步：${esc(s.action || "")} ${s.action_url ? `<a href="${esc(s.action_url)}">打开 →</a>` : ""}</div>`}
+      </div>`).join("");
+    $("opsSummary").innerHTML = `就绪：<b style="color:${rd.ready ? "var(--green)" : "var(--amber)"}">${rd.ready ? "已全部通过" : "还有步骤未完成"}</b>`
+      + ` · 响应缓存 TTL ${esc(pv.retention.response_cache_ttl_seconds)}s · 语义缓存 TTL ${esc(pv.retention.semantic_cache_ttl_seconds)}s`
+      + ` · 审计 ${esc(pv.storage.audit_rows)} 行 · 缓存后端 ${esc(pv.storage.cache_backend)}`
+      + ` · 模型通道 ${esc((pv.data_flows.model_channels || []).length)} 个 · MCP Server ${esc(pv.data_flows.mcp_servers)} 个`;
+    $("isolation").innerHTML = `<b>隔离体检</b>：通过 ${iso.summary.pass} 项，警告 ${iso.summary.warn} 项　` +
+      iso.checks.map(c => `<span title="${esc(c.detail)}" style="color:${c.status === "pass" ? "var(--green)" : "var(--amber)"}">${esc(c.label)}：${c.status === "pass" ? "通过" : "警告"}</span>`).join(" · ");
+  } catch (e) { $("opsSummary").textContent = "检查加载失败：" + e.message; }
+}
+async function clearCache() {
+  if (!confirm("清空所有响应缓存与语义缓存？\n审计日志和模型调用记录不会被删除。")) return;
+  try {
+    const r = await api("/admin/privacy/clear-cache", {method:"POST"});
+    toast(`已清空缓存键 ${r.cleared_cache_keys} 个`);
+    loadOps();
+  } catch (e) { toast("清空失败：" + e.message, false); }
+}
+const fmtVal = v => typeof v === "boolean" ? (v ? "开" : "关") : (v === null || v === undefined ? "—" : String(v));
+const fmtTime = t => {
+  if (!t) return "时间未记录";
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? t : d.toLocaleString("zh-CN", {hour12:false, month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"});
+};
+async function loadProfileHistory() {
+  try {
+    const h = await api("/admin/profile/history?limit=20");
+    $("historyPanel").style.display = "block";
+    if (!h.items.length) {
+      $("profileHistory").innerHTML = `<div style="color:var(--sub)">暂无模式变更记录。应用模式后会在这里留下可回滚快照。</div>`;
+      return;
+    }
+    $("profileHistory").innerHTML = h.items.map(it => {
+      const isRollback = it.action === "rollback";
+      const diffs = (it.changes || []).slice(0, 8).map(c =>
+        `${esc(c.key)}: ${esc(fmtVal(c.before))} → ${esc(fmtVal(c.after))}`
+      ).join("；");
+      const more = (it.change_count || 0) > 8 ? ` …共 ${esc(it.change_count)} 项` : "";
+      return `<div style="padding:9px 0;border-bottom:1px dashed var(--line);display:flex;gap:12px;justify-content:space-between;align-items:flex-start">
+        <div style="min-width:0">
+          <div><b style="color:${isRollback ? "var(--amber)" : "var(--accent)"}">${isRollback ? "回滚" : "应用模式"}</b>
+            · ${esc(it.from_name)} → ${esc(it.to_name)}
+            <span style="color:var(--sub)">· ${esc(it.operator || "未记录操作人")} · ${esc(fmtTime(it.time))}</span></div>
+          <div style="font-size:11.5px;color:var(--sub);word-break:break-word">${it.change_count ? diffs + more : "无运行时默认值变化"}</div>
+        </div>
+        <button class="ghost" data-rollback="${esc(it.rollback_id)}" data-before="${esc(it.from_name)}" data-after="${esc(it.to_name)}">撤销此操作</button>
+      </div>`;
+    }).join("");
+  } catch (e) {
+    $("historyPanel").style.display = "block";
+    $("profileHistory").innerHTML = `<span style="color:var(--amber)">历史加载失败：${esc(e.message)}</span>`;
+  }
+}
+async function rollbackProfile(rid, beforeName, afterName) {
+  if (!confirm(`撤销这次模式变更？\n\n将恢复到变更前的「${beforeName}」运行时默认值（该次变更为「${beforeName} → ${afterName}」）。\n这会覆盖这些运行时设置当前的值；不修改 ToolPolicy、租户自定义规则、模型通道与密钥。\n回滚本身也会写入历史与审计，可再次回滚。`)) return;
+  try {
+    const r = await api(`/admin/profile/rollback/${encodeURIComponent(rid)}`, {method:"POST"});
+    toast(`已恢复到「${(r.profile && r.profile.name) || beforeName}」模式`);
+    await load();
+  } catch (e) { toast("回滚失败：" + e.message, false); }
+}
+$("profileHistory").addEventListener("click", e => {
+  const b = e.target.closest("[data-rollback]");
+  if (!b) return;
+  rollbackProfile(b.dataset.rollback, b.dataset.before, b.dataset.after);
+});
+async function personalAccess() {
+  if (!confirm("进入我的个人工作台？\n\n将创建或读取名为「我的个人空间」的真实租户 Key，只保存在当前浏览器，然后打开 /ui/。\n不会创建演示数据，也不会改动模型通道或工具策略。")) return;
+  try {
+    const r = await api("/admin/personal/access", {method:"POST"});
+    if (!r.api_key) throw new Error("服务端没有返回 Key");
+    localStorage.setItem("gw_harness_key", r.api_key);
+    toast(r.created ? "已创建个人空间，正在进入工作台…" : "已加载个人空间 Key，正在进入工作台…");
+    location.href = r.workbench_url || "/ui/";
+  } catch (e) { toast("进入失败：" + e.message, false); }
+}
+$("adminKey").value = adminKey;
+if (adminKey) load();
+</script>
+</body>
+</html>

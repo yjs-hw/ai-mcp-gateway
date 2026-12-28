@@ -1,0 +1,44 @@
+# Tooling and quality configuration for the source distribution.
+# Runtime dependencies are installed from requirements.txt; this project is not
+# yet published as a PyPI package.
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = [".git", ".gwenv", ".venv", "build", "dist", "_work", "docs", "license_tool"]
+
+[tool.ruff.lint]
+# Focus on real errors and bug-prone patterns first; style-only modernization
+# rules can be enabled incrementally after the first public alpha.
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = [
+    "B008",  # FastAPI uses Depends()/Header() calls as function defaults by design.
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+source = ["gateway"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 70
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
+
+[tool.bandit]
+# Run with: bandit -c pyproject.toml -q -r gateway -ll
+exclude_dirs = ["tests", "docs", "scripts"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+ignore_missing_imports = true
+# Mypy is an incremental improvement target; it is not yet a merge gate.

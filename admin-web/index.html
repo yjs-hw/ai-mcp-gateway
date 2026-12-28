@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Gateway 智能网关管理控制台</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --sidebar-bg: #0f172a;
+  --sidebar-active: #1e293b;
+  --accent: #2563eb;
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --text-secondary: #64748b;
+  --green: #10b981;
+  --yellow: #f59e0b;
+  --red: #ef4444;
+}
+body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg); color: var(--text); display: flex; min-height: 100vh; font-size: 14px; }
+
+.sidebar { width: 240px; background: var(--sidebar-bg); color: #e2e8f0;
+  padding: 0 0 24px; flex-shrink: 0; position: fixed; top: 0; left: 0; bottom: 0;
+  display: flex; flex-direction: column; z-index: 100; }
+.sidebar .brand { padding: 24px 28px; border-bottom: 1px solid #1e293b; margin-bottom: 12px; }
+.sidebar .brand-name { font-size: 16px; font-weight: 700; color: #fff; letter-spacing: 0.5px; }
+.sidebar .brand-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+.nav-item { padding: 11px 28px; cursor: pointer; font-size: 14px; color: #94a3b8;
+  transition: all 0.15s; border-left: 3px solid transparent; display: flex; align-items: center; gap: 10px; }
+.nav-item:hover { background: var(--sidebar-active); color: #e2e8f0; }
+.nav-item.active { background: var(--sidebar-active); color: #fff; border-left-color: var(--accent); font-weight: 500; }
+.nav-icon { width: 18px; text-align: center; }
+.sidebar .footer { margin-top: auto; padding: 14px 28px; font-size: 12px; color: #94a3b8; border-top: 1px solid #1e293b; }
+.mode-badge { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 12px; cursor: help;
+  background: #1e293b; color: #7dd3fc; border: 1px solid #334155; }
+
+.main { flex: 1; margin-left: 240px; }
+.topbar { background: var(--card); padding: 14px 32px; border-bottom: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 50; }
+.topbar h1 { font-size: 18px; font-weight: 600; }
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.topbar select, .topbar input { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; outline: none; }
+.topbar input { width: 240px; }
+
+.content { padding: 24px 32px; }
+.card { background: var(--card); border-radius: 10px; padding: 24px; margin-bottom: 20px;
+  border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.card h2 { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+.card-desc { font-size: 13px; color: var(--text-secondary); margin-bottom: 16px; line-height: 1.7; }
+
+/* 首页大卡片 */
+.hero-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
+.hero-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
+.hero-card .h-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+.hero-card .h-value { font-size: 26px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.hero-card .h-sub { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dot-green { background: var(--green); box-shadow: 0 0 0 4px #dcfce7; }
+.dot-gray { background: #94a3b8; box-shadow: 0 0 0 4px #e2e8f0; }
+.dot-yellow { background: var(--yellow); box-shadow: 0 0 0 4px #fef3c7; }
+.progress { height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+.progress > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.progress > i.hot { background: var(--red); }
+
+.big-cta { display: block; width: 100%; padding: 22px; font-size: 18px; font-weight: 600; color: #fff;
+  background: linear-gradient(135deg, #2563eb, #7c3aed); border: none; border-radius: 12px; cursor: pointer; }
+.big-cta:hover { filter: brightness(1.08); }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 11px 14px; text-align: left; border-bottom: 1px solid #f1f5f9; }
+th { background: var(--bg); color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+
+.badge { padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 500; display: inline-block; }
+.badge-green { background: #dcfce7; color: #166534; }
+.badge-yellow { background: #fef3c7; color: #92400e; }
+.badge-red { background: #fee2e2; color: #991b1b; }
+.badge-blue { background: #dbeafe; color: #1e40af; }
+.badge-gray { background: #f1f5f9; color: #475569; }
+.chip { display: inline-block; padding: 2px 9px; border-radius: 6px; background: #eff6ff; color: #1e40af;
+  font-size: 12px; margin: 0 4px 4px 0; }
+
+.btn { padding: 7px 14px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); cursor: pointer; font-size: 13px; transition: all 0.15s; }
+.btn:hover { background: var(--bg); }
+.btn:disabled, .btn.disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn-primary:hover { background: #1d4ed8; }
+.btn-success { background: var(--green); color: #fff; border-color: var(--green); }
+.btn-warn { background: var(--yellow); color: #fff; border-color: var(--yellow); }
+.btn-danger { background: var(--red); color: #fff; border-color: var(--red); }
+.btn-sm { padding: 4px 10px; font-size: 12px; }
+.btn-lg { padding: 10px 22px; font-size: 14px; }
+
+/* toast */
+#toast { position: fixed; top: 20px; right: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; }
+.toast-item { padding: 12px 18px; border-radius: 8px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+  background: #0f172a; color: #fff; max-width: 380px; }
+.toast-item.ok { background: #065f46; }
+.toast-item.err { background: #991b1b; }
+
+.section { display: none; }
+.section.active { display: block; }
+
+/* Agent 卡片 */
+.agent-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.agent-card { border: 1px solid var(--border); border-radius: 12px; padding: 20px; background: var(--card); }
+.agent-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.agent-head .name { font-size: 16px; font-weight: 600; }
+.agent-meta { font-size: 12px; color: var(--text-secondary); margin: 4px 0; }
+.agent-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
+.empty-state .big { font-size: 20px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
+.empty-state a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+
+/* 向导 */
+.stepper { display: flex; gap: 8px; margin-bottom: 20px; }
+.step { flex: 1; padding: 12px; border-radius: 8px; background: var(--bg); text-align: center; font-size: 13px;
+  border: 1px solid var(--border); color: var(--text-secondary); }
+.step.done { background: #dcfce7; color: #166534; border-color: #86efac; }
+.step.current { background: #dbeafe; color: #1e40af; border-color: #93c5fd; font-weight: 600; }
+.scenario-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.scenario-card { border: 2px solid var(--border); border-radius: 10px; padding: 18px; cursor: pointer; transition: all .15s; }
+.scenario-card:hover { border-color: var(--accent); }
+.scenario-card.selected { border-color: var(--accent); background: #eff6ff; }
+.scenario-card h3 { font-size: 15px; margin-bottom: 8px; }
+.scenario-card p { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+
+/* 使用说明（说明书页） */
+.doc h3 { font-size: 14px; font-weight: 600; margin: 18px 0 8px; color: var(--text); }
+.doc p, .doc li { font-size: 13px; line-height: 1.9; color: #334155; }
+.doc ul, .doc ol { margin: 6px 0 4px 22px; }
+.doc code { background: #f1f5f9; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+.doc-note { background: #f8fafc; border-left: 3px solid #cbd5e1; padding: 10px 14px;
+  font-size: 13px; color: #475569; border-radius: 0 6px 6px 0; margin: 10px 0; line-height: 1.8; }
+.doc td:first-child { white-space: nowrap; }
+
+/* 时间线 */
+.timeline { position: relative; padding-left: 24px; }
+.timeline::before { content: ''; position: absolute; left: 7px; top: 6px; bottom: 6px; width: 2px; background: #e2e8f0; }
+.tl-item { position: relative; padding: 10px 0 14px 16px; border-bottom: 1px dashed #f1f5f9; }
+.tl-item::before { content: ''; position: absolute; left: -22px; top: 15px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--accent); }
+.tl-item.bad::before { background: var(--red); }
+.tl-item.warn::before { background: var(--yellow); }
+.tl-text { font-size: 14px; line-height: 1.6; }
+.tl-meta { font-size: 12px; color: var(--text-secondary); margin-top: 3px; }
+details.hash-det { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+details.hash-det summary { cursor: pointer; color: var(--accent); }
+details.hash-det pre { background: #0f172a; color: #a5f3fc; padding: 10px; border-radius: 6px; margin-top: 6px;
+  font-size: 11px; overflow-x: auto; white-space: pre-wrap; }
+
+/* 弹窗 */
+.modal-mask { position: fixed; inset: 0; background: rgba(15,23,42,.5); z-index: 200;
+  display: none; align-items: flex-start; justify-content: center; padding: 60px 20px; }
+.modal-mask.show { display: flex; }
+.modal { background: #fff; border-radius: 12px; padding: 26px; width: 520px; max-width: 100%; }
+.modal h3 { font-size: 16px; margin-bottom: 16px; }
+.form-row { margin-bottom: 12px; }
+.form-row label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 5px; }
+.form-row input, .form-row select, .form-row textarea { width: 100%; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 6px; font-size: 13px; outline: none; font-family: inherit; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.cred-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 12px;
+  font-family: monospace; font-size: 13px; margin: 10px 0; word-break: break-all; }
+pre.code { background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 8px; font-size: 12px;
+  overflow-x: auto; white-space: pre-wrap; font-family: 'Consolas', monospace; line-height: 1.7; }
+
+.diff-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+.old { color: var(--red); text-decoration: line-through; }
+.new { color: var(--green); font-weight: 600; }
+.danger-banner { background: #fee2e2; color: #991b1b; padding: 12px 16px; border-radius: 8px; margin: 10px 0; font-size: 13px; }
+.info-banner { background: #eff6ff; color: #1e40af; padding: 12px 16px; border-radius: 8px; margin: 10px 0; font-size: 13px; }
+.readonly-banner { background: #fef3c7; color: #92400e; padding: 10px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+
+@media (max-width: 900px) {
+  .hero-grid, .scenario-grid { grid-template-columns: 1fr; }
+  .agent-grid { grid-template-columns: 1fr; }
+  .sidebar { width: 56px; }
+  .sidebar .brand, .sidebar .nav-item span, .sidebar .footer span.txt { display: none; }
+  .main { margin-left: 56px; }
+  .content { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-name">AI Gateway</div>
+    <div class="brand-sub">智能网关管理控制台</div>
+  </div>
+  <div class="nav-item active" data-tab="dashboard"><span class="nav-icon">📊</span><span>状态总览</span></div>
+  <div class="nav-item" data-tab="agents"><span class="nav-icon">🤖</span><span>智能体</span></div>
+  <div class="nav-item" data-tab="tasks"><span class="nav-icon">📌</span><span>任务</span></div>
+  <div class="nav-item" data-tab="tools"><span class="nav-icon">🔧</span><span>策略配置</span></div>
+  <div class="nav-item" data-tab="channels"><span class="nav-icon">⚡</span><span>模型通道</span></div>
+  <div class="nav-item" data-tab="tenants"><span class="nav-icon">🗝️</span><span>通行证</span></div>
+  <div class="nav-item" data-tab="logs"><span class="nav-icon">📋</span><span>审计日志</span></div>
+  <div class="nav-item" data-tab="security"><span class="nav-icon">🛡️</span><span>安全状态</span></div>
+  <div class="nav-item" data-tab="cost"><span class="nav-icon">📈</span><span>成本归因</span></div>
+  <div class="nav-item" data-tab="users"><span class="nav-icon">👤</span><span>管理员</span></div>
+  <div class="nav-item" data-tab="guide"><span class="nav-icon">🚀</span><span>接入向导</span></div>
+  <div class="nav-item" data-tab="manual"><span class="nav-icon">📖</span><span>使用说明</span></div>
+  <div class="footer">
+    <div><span class="mode-badge" id="modeBadge" title="">加载中…</span></div>
+    <div class="txt" style="margin-top:8px;" id="modeNote"></div>
+    <div class="txt" style="margin-top:8px;color:#475569;">v1.5 · 本地部署</div>
+    <div class="txt" style="margin-top:8px;"><a href="/admin-ui/modes.html" style="color:#93c5fd;text-decoration:none;">🎯 目标群体模式</a></div>
+  </div>
+</aside>
+
+<div class="main">
+  <div class="topbar">
+    <h1 id="pageTitle">状态总览</h1>
+    <div class="topbar-right">
+      <select id="roleSel" title="演示身份">
+        <option value="master">演示 · master（可写）</option>
+        <option value="auditor">演示 · auditor（只读）</option>
+        <option value="custom">自定义 Key…</option>
+      </select>
+      <input id="customKey" placeholder="粘贴管理员 Key 后回车" style="display:none;" />
+      <button class="btn btn-sm" id="btnLogout" onclick="logout()" title="退出登录会话">退出</button>
+    </div>
+  </div>
+
+<div class="content">
+  <div id="readonlyBanner" class="readonly-banner" style="display:none;">👁️ 当前为 <b>审计员只读</b> 身份：所有新增 / 删除 / 保存 / 应用 Copilot 等写操作已禁用。</div>
+  <div id="authBanner" class="readonly-banner" style="display:none;background:#fee2e2;color:#991b1b;">
+    🔑 <b>后端返回 401：这次请求没带上有效的管理员 Key</b>，所以下面各页的数据是空的。<br>
+    <span style="font-size:12px;">把程序目录 <code>admin_key.txt</code> 里 <code>gw-</code> 开头的那串粘贴到下面（只保存在本机浏览器里，下次自动带上）：</span>
+    <div style="display:flex;gap:8px;margin-top:8px;max-width:640px;">
+      <input id="loginKey" placeholder="粘贴管理员 Key 后回车" onkeydown="if(event.key==='Enter')applyLoginKey()" style="flex:1;padding:7px 10px;border:1px solid #fca5a5;border-radius:6px;font-size:13px;outline:none;">
+      <button class="btn btn-primary btn-sm" onclick="applyLoginKey()">Key 登录</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px;max-width:640px;">
+      <input id="loginName" placeholder="账号（管理员页创建）" style="flex:1;padding:7px 10px;border:1px solid #fca5a5;border-radius:6px;font-size:13px;outline:none;">
+      <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')pwdLogin()" style="flex:1;padding:7px 10px;border:1px solid #fca5a5;border-radius:6px;font-size:13px;outline:none;">
+      <button class="btn btn-primary btn-sm" onclick="pwdLogin()">账号登录</button>
+    </div>
+  </div>
+
+  <!-- ============ 状态总览 ============ -->
+  <div class="section active" id="sec-dashboard">
+    <div class="hero-grid">
+      <div class="hero-card">
+        <div class="h-label">网关运行状态</div>
+        <div class="h-value"><span class="dot dot-gray" id="ovRunningDot"></span><span id="ovRunning">-</span></div>
+        <div class="h-sub" id="ovRunningSub"></div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">隐私保护（PII 脱敏）</div>
+        <div class="h-value" id="ovPrivacy">-</div>
+        <div class="h-sub" id="ovPrivacySub"></div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">当前部署模式</div>
+        <div class="h-value"><span id="ovMode" class="badge badge-blue">-</span></div>
+        <div class="h-sub" id="ovStorage">-</div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">今日调用量</div>
+        <div class="h-value" id="ovCalls">-</div>
+        <div class="h-sub">今日累计请求次数</div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">今日预算使用</div>
+        <div class="h-value">¥<span id="ovBudgetUsed">-</span> <span style="font-size:14px;color:#94a3b8;">/ ¥<span id="ovBudgetLimit">-</span></span></div>
+        <div class="progress"><i id="ovBudgetBar" style="width:0%"></i></div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">今日异常数</div>
+        <div class="h-value" id="ovAnomaly">-</div>
+        <div class="h-sub">5xx 或被拦截的请求</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>下一步</h2>
+      <p class="card-desc" id="ovNextDesc">网关已就绪。还没有接任何真实业务？跟着 3 分钟向导跑通第一个智能体。</p>
+      <button class="big-cta" onclick="switchTab('guide')">🚀 接入第一个智能体</button>
+    </div>
+
+    <div class="card">
+      <h2>🧭 新手三步上手</h2>
+      <div class="stepper">
+        <div class="step current">① 生成</div>
+        <div class="step">② 复制</div>
+        <div class="step">③ 调用</div>
+      </div>
+      <table style="margin-top:6px;">
+        <tr><th style="width:80px;">第 1 步</th><td>打开左侧「🚀 接入向导」，选一个和你业务最像的场景模板，点「自动生成」。网关会帮你建好智能体、工具和权限，全程不用懂配置。</td></tr>
+        <tr><th>第 2 步</th><td>生成后页面会显示一行<b>接入地址</b>和一条<b>密钥（Key）</b>，密钥只显示这一次，立刻复制保存。</td></tr>
+        <tr><th>第 3 步</th><td>复制页面给你的示例代码（Python / curl / 小程序都有），把里面的 Key 换成你的，直接运行。看到返回结果 = 接入成功。</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>💡 常见问题（小白必看）</h2>
+      <table>
+        <tr><th style="width:240px;">问题</th><th>一句话解答</th></tr>
+        <tr><td>我的程序怎么接进来？</td><td>程序里只改两处：接口地址换成 <code>http://127.0.0.1:8046/v1</code>，再带上你在「接入向导」拿到的 Key，其他代码不用动。</td></tr>
+        <tr><td>没有大模型账号能用吗？</td><td>能。接入向导里选「用演示上游走通」，不花一分钱先跑通全流程，之后再填你的真实 Key。</td></tr>
+        <tr><td>Key 丢了怎么办？</td><td>去「智能体」页重新注册一个即可；管理员的登录 Key 在「管理员」页可以轮换。</td></tr>
+        <tr><td>浏览器打不开页面？</td><td>确认「启动网关.bat」的黑窗口还开着；被占用或报错就双击「诊断修复.bat」按提示处理。</td></tr>
+        <tr><td>我的数据会被发出去吗？</td><td>默认隐私保护开启：手机号、密钥等敏感信息会先自动脱敏再转发，随时可在「🛡️ 安全状态」页查看。</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>全局概览</h2>
+      <table>
+        <tr><th>在线智能体</th><th>智能体总数</th><th>注册工具</th><th>启用模型通道</th></tr>
+        <tr>
+          <td id="ovAgentsOnline">-</td><td id="ovAgentsTotal">-</td>
+          <td id="ovTools">-</td><td id="ovChannels">-</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ 智能体注册表 ============ -->
+  <div class="section" id="sec-agents">
+    <div class="card">
+      <h2>🤖 智能体注册表</h2>
+      <p class="card-desc">每个卡片是一个接入网关的业务 Agent。凭证只在创建时显示一次，列表里永远是掩码。</p>
+      <div style="margin-bottom:16px;">
+        <button class="btn btn-primary" id="btnNewAgent" onclick="openAgentModal()">+ 注册新智能体</button>
+      </div>
+      <div id="agentGrid"></div>
+    </div>
+  </div>
+
+  <!-- ============ 任务调度 ============ -->
+  <div class="section" id="sec-tasks">
+    <div class="hero-grid" id="taskStatGrid">
+      <div class="hero-card">
+        <div class="h-label">总任务</div>
+        <div class="h-value" id="statTasksTotal">-</div>
+        <div class="h-sub">网关累计派发的任务数</div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">运行中</div>
+        <div class="h-value" id="statTasksWorking">-</div>
+        <div class="h-sub">working 态 · 正在被 Agent 执行</div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">等待人工</div>
+        <div class="h-value" id="statTasksInterrupted">-</div>
+        <div class="h-sub">input_required / auth_required</div>
+      </div>
+      <div class="hero-card">
+        <div class="h-label">已完成</div>
+        <div class="h-value" id="statTasksCompleted">-</div>
+        <div class="h-sub">completed 终态计数</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🚀 发起任务</h2>
+      <p class="card-desc">按 skill 派发给在线 Agent。无在线 Agent 承接该技能时任务会直接落 <code>rejected</code>。</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <div class="form-row" style="flex:1;min-width:160px;margin-bottom:0;">
+          <label>技能 skill</label>
+          <input id="taskSkill" placeholder="weather / search / code">
+        </div>
+        <div class="form-row" style="flex:2;min-width:200px;margin-bottom:0;">
+          <label>任务标题</label>
+          <input id="taskTitle" placeholder="例如：查询北京今日天气">
+        </div>
+        <button class="btn btn-primary write-guard" id="btnDispatchTask" onclick="dispatchTask()">派发</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📌 任务列表</h2>
+      <div style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap;" id="taskFilterChips">
+        <button class="btn btn-sm btn-primary" data-filter="">全部</button>
+        <button class="btn btn-sm" data-filter="working">运行中</button>
+        <button class="btn btn-sm" data-filter="input_required,auth_required">等待</button>
+        <button class="btn btn-sm" data-filter="completed">已完成</button>
+      </div>
+      <table>
+        <thead><tr>
+          <th>任务 ID</th><th>技能</th><th>标题</th><th>目标 Agent</th>
+          <th>状态</th><th>父任务</th><th>更新时间</th><th>操作</th>
+        </tr></thead>
+        <tbody id="taskTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ 策略配置 + Copilot ============ -->
+  <div class="section" id="sec-tools">
+    <div class="card">
+      <h2>🔧 工具策略</h2>
+      <p class="card-desc">给每个工具配允许动作、金额上限、频率和是否需要人工确认。保存前会先预览影响面。第一次用？先看 <a onclick="switchTab('manual')" style="color:var(--accent);cursor:pointer;text-decoration:underline;">📖 使用说明</a>。</p>
+      <div style="display:flex;gap:8px;margin-bottom:16px;">
+        <button class="btn btn-primary btn-sm" id="modeSimple" onclick="setPolicyMode('simple')">简单模式</button>
+        <button class="btn btn-sm" id="modeAdvanced" onclick="setPolicyMode('advanced')">高级模式（JSON）</button>
+      </div>
+      <div class="form-row">
+        <label>选择工具</label>
+        <select id="polTool" onchange="onPolToolChange()"></select>
+      </div>
+
+      <div id="simpleForm">
+        <div class="form-row">
+          <label>允许动作（勾选该工具能干什么）</label>
+          <div id="actionChecks" style="display:flex;flex-wrap:wrap;gap:10px;padding:6px 0;"></div>
+        </div>
+        <div class="form-row">
+          <label>金额上限（元）：单次操作超过该金额必须人工确认，0 = 不限</label>
+          <input type="number" id="polAmount" value="0" step="10">
+        </div>
+        <div class="form-row">
+          <label>频率限制（次/分钟）</label>
+          <input type="number" id="polRate" value="60">
+        </div>
+        <div class="form-row">
+          <label>人工确认策略</label>
+          <select id="polProfile">
+            <option value="basic">从不询问（自由放行，仅测试）</option>
+            <option value="standard">超过金额才问我（推荐日常）</option>
+            <option value="fintech">严格模式：只能查不能改（财务）</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="advancedForm" style="display:none;">
+        <div class="form-row">
+          <label>JSON 直接编辑（allowed_actions / amount_threshold / rate_limit / policy_profile）</label>
+          <textarea id="polJson" rows="6"></textarea>
+        </div>
+      </div>
+
+      <div id="impactBox" style="display:none;" class="info-banner"></div>
+
+      <div style="display:flex;gap:10px;margin-top:14px;">
+        <button class="btn" id="btnImpact" onclick="previewImpact()">👀 先预览影响</button>
+        <button class="btn btn-primary" id="btnSavePolicy" onclick="savePolicy()">💾 保存策略</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🤖 AI 策略助手（Copilot）</h2>
+      <p class="card-desc">用大白话说你想怎么配，助手先出一份变更计划，你确认后才落库，随时可一键回滚。</p>
+      <div class="form-row">
+        <label>自然语言指令，例如：「把所有工具切到 standard 标准业务」</label>
+        <textarea id="copilotInstr" rows="2" placeholder="把所有工具切到 standard 标准业务"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+        <button class="btn btn-sm" onclick="planCopilot()">✨ 生成变更计划</button>
+        <button class="btn btn-sm disabled" disabled title="后端刚性拦截：删除审计日志被禁止">🚫 删除审计日志（已禁用）</button>
+        <button class="btn btn-sm disabled" disabled title="后端刚性拦截：fintech 不可降级">🚫 fintech→basic 降级（已禁用）</button>
+        <button class="btn btn-sm disabled" disabled title="后端刚性拦截：安全开关不可关闭">🚫 关闭安全检测（已禁用）</button>
+      </div>
+
+      <div id="copilotPlanBox" style="display:none;"></div>
+
+      <div id="copilotApplyRow" style="display:none;margin-top:12px;">
+        <label style="font-size:13px;"><input type="checkbox" id="copilotConfirm" onchange="refreshApplyBtn()"> 我已核对上面的差异，确认应用</label>
+        <div style="margin-top:10px;display:flex;gap:10px;">
+          <button class="btn btn-primary" id="btnApplyCopilot" onclick="applyCopilot()">✅ 应用计划</button>
+        </div>
+      </div>
+
+      <div id="copilotResult" style="display:none;"></div>
+
+      <h3 style="font-size:14px;margin:18px 0 8px;">历史变更（可回滚）</h3>
+      <table id="copilotHistoryTable">
+        <thead><tr><th>时间</th><th>动作</th><th>指令</th><th>影响工具</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ 模型通道 ============ -->
+  <div class="section" id="sec-channels">
+    <div class="card">
+      <h2>⚡ 对外模型通道</h2>
+      <p class="card-desc">智能体通过网关调用的上游模型。Key 加密入库，前端只改不明文回显。</p>
+      <table id="channelTable">
+        <thead><tr><th>名称</th><th>厂商</th><th>模型</th><th>状态</th><th>延迟</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ 通行证（租户） ============ -->
+  <div class="section" id="sec-tenants">
+    <div class="card">
+      <h2>🗝️ 通行证（租户）</h2>
+      <p class="card-desc">老的租户级 API Key。新业务请优先用「🤖 智能体」注册。</p>
+      <table id="tenantTable">
+        <thead><tr><th>名称</th><th>API Key（掩码）</th><th>限流</th><th>状态</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div style="margin-top:12px;"><button class="btn btn-primary" id="btnAddTenant" onclick="addTenant()">+ 添加通行证</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 审计日志 ============ -->
+  <div class="section" id="sec-logs">
+    <div class="card">
+      <h2>📋 审计日志（最近 50 条）</h2>
+      <p class="card-desc">人话时间线。展开每条可看哈希链校验值。</p>
+      <div class="timeline" id="logTimeline"></div>
+    </div>
+  </div>
+
+  <!-- ============ 安全状态 ============ -->
+  <div class="section" id="sec-security">
+    <div class="card">
+      <h2>🛡️ 安全防护状态</h2>
+      <div id="securityList"></div>
+    </div>
+    <div class="card">
+      <h2>🧪 一键自检</h2>
+      <div id="selfcheckBox"></div>
+    </div>
+    <div class="card">
+      <h2>🔑 账号安全（TOTP）</h2>
+      <p class="card-desc">给当前登录账号开启动态验证码：登录时需要额外输入 6 位动态码。内置 master/auditor 请先在「👤 管理员」页创建自己的账号。</p>
+      <div id="totpBox">
+        <button class="btn btn-sm" onclick="totpSetup()">生成密钥</button>
+        <span style="font-size:12px;color:#64748b;margin-left:8px;">生成后用验证器扫码/手输，再输入一次动态码启用</span>
+        <div id="totpDetail" style="margin-top:10px;display:none;">
+          <div class="cred-box" id="totpUri" style="word-break:break-all;"></div>
+          <div style="font-size:12px;color:#64748b;">手动输入密钥：<code id="totpSecret"></code></div>
+          <div style="display:flex;gap:8px;margin-top:10px;">
+            <input id="totpCode" placeholder="6 位动态码" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;">
+            <button class="btn btn-sm btn-primary" onclick="totpEnable()">启用</button>
+            <button class="btn btn-sm btn-warn" onclick="totpDisable()">关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>🔐 涉密控制</h2>      <p class="card-desc">
+        开启涉密模式后：①<b>禁外联</b>——只允许内网/本地上游模型通道，公网地址一律不选；
+        ②<b>密级准入</b>——请求声明的数据密级（请求头 <code>X-Data-Class</code> 或载荷 <code>data_level</code>），
+        必须不高于通道“可承载密级”和工具“可处理密级”，否则 403 拒绝并写审计；
+        ③密级达到「秘密」及以上的请求不读也不写缓存。
+      </p>
+      <div id="classifiedBox">加载中…</div>
+    </div>
+  </div>
+
+  <!-- ============ 成本归因 ============ -->
+  <div class="section" id="sec-cost">
+    <div class="card">
+      <h2>📈 成本归因</h2>
+      <p class="card-desc">按租户 / 工具 / 通道 / 模型统计调用量、成本、Tokens 与拦截数，数据来自审计日志（不含后台管理请求）。</p>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <label style="font-size:12px;color:var(--text-secondary);">分组</label>
+        <select id="costGroup" onchange="loadCost()" style="padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;">
+          <option value="tenant">按租户</option>
+          <option value="tool">按工具</option>
+          <option value="channel">按通道</option>
+          <option value="model">按模型</option>
+        </select>
+        <label style="font-size:12px;color:var(--text-secondary);">时间</label>
+        <select id="costHours" onchange="loadCost()" style="padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;">
+          <option value="24">近 24 小时</option>
+          <option value="168">近 7 天</option>
+          <option value="720">近 30 天</option>
+        </select>
+        <button class="btn btn-sm" onclick="loadCost()">刷新</button>
+      </div>
+      <div id="costBox">加载中…</div>
+    </div>
+  </div>
+
+  <!-- ============ 管理员 ============ -->
+  <div class="section" id="sec-users">
+    <div class="card">
+      <h2>👤 管理员账号</h2>
+      <p class="card-desc">master / admin 可写，auditor 只读。新账号的登录 Key 只显示一次。</p>
+      <table id="userTable">
+        <thead><tr><th>姓名</th><th>角色</th><th>登录 Key（掩码）</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div style="margin-top:12px;"><button class="btn btn-primary" id="btnAddUser" onclick="addUser()">+ 添加管理员</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 接入向导 ============ -->
+  <div class="section" id="sec-guide">
+    <div class="card">
+      <h2>🚀 三步接入向导</h2>
+      <div class="info-banner" style="margin-bottom:12px;">
+        <b>v1.4 真实数据说明</b>：个人使用请打开 <a href="/ui/">我的 MCP 工作台</a>。本页的「演示上游」仅用于旧版界面演示，会生成标记为 <code>is_demo</code> 的示例工具，<b>不会进入真实工作台、<code>/mcp</code> 工具列表或 Agent 自动选工具</b>；真实回答必须配置真实模型 API Key。
+      </div>
+      <div class="stepper">
+        <div class="step" id="gs1">① 选场景</div>
+        <div class="step" id="gs2">② 选上游</div>
+        <div class="step" id="gs3">③ 自动生成 + 测试</div>
+      </div>
+
+      <div id="wStep1">
+        <p class="card-desc">选一个和你业务最像的模板，会自动帮你建好示例工具和策略。</p>
+        <div class="scenario-grid" id="scenarioGrid"></div>
+        <div style="margin-top:16px;text-align:right;">
+          <button class="btn btn-primary" onclick="wStep1Next()">下一步 →</button>
+        </div>
+      </div>
+
+      <div id="wStep2" style="display:none;">
+        <p class="card-desc">真实使用需要模型 Key；演示上游仅用于旧版界面演示，不是真实数据。</p>
+        <label style="display:block;padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:10px;cursor:pointer;">
+          <input type="radio" name="upstream" value="demo" checked onchange="upstreamChange()"> <b>旧版演示上游（不用于真实数据）</b>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">不调真实模型；仅用于界面演示，生成的示例工具会被隔离，不进入个人工作台与 MCP 工具列表。</div>
+        </label>
+        <label style="display:block;padding:10px;border:1px solid var(--border);border-radius:8px;cursor:pointer;">
+          <input type="radio" name="upstream" value="real" onchange="upstreamChange()"> <b>填我的 API Key</b>
+          <div style="margin-top:8px;"><input id="wApiKey" placeholder="粘贴你的模型 API Key（可留空，留空=旧版演示）" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:6px;"></div>
+        </label>
+        <div style="margin-top:16px;display:flex;justify-content:space-between;">
+          <button class="btn" onclick="showWStep(1)">← 上一步</button>
+          <button class="btn btn-primary" id="btnWGen" onclick="wGenerate()">✨ 自动生成</button>
+        </div>
+      </div>
+
+      <div id="wStep3" style="display:none;"></div>
+    </div>
+  </div>
+
+  <!-- ============ 使用说明（README） ============ -->
+  <div class="section" id="sec-manual">
+    <div class="card doc">
+      <h2>📖 使用说明</h2>
+      <p class="card-desc">这一页是「说明书」，只讲清楚每块界面在干什么、按钮为什么点不动，不会改任何配置。看不懂某个页面时，回到这里对照着看。</p>
+      <div class="info-banner">
+        <b>一句话版本</b>：网关是你自己电脑上的一个“AI 管家”。所有程序（小程序 / Agent / 脚本）都先找它，
+        由它决定「能不能调模型、能不能调工具、花多少钱、留什么记录」，然后再去调 DeepSeek / 通义 / 文心。
+      </div>
+      <h3>先看懂右上角的「身份」——按钮变灰多半是因为它</h3>
+      <table>
+        <thead><tr><th>选项</th><th>含义</th><th>能做什么</th></tr></thead>
+        <tbody>
+          <tr><td><code>演示 · master（可写）</code></td><td>内置的演示管理员</td><td>可读可写。用的是内置默认 Key，<b>如果你已经生成过自己的管理员 Key，它可能登不上</b></td></tr>
+          <tr><td><code>演示 · auditor（只读）</code></td><td>审计员身份</td><td>只能看。页面顶部会出黄条，所有保存 / 应用 / 删除按钮变灰</td></tr>
+          <tr><td><code>自定义 Key…</code></td><td>粘贴你自己的管理员 Key</td><td>可读可写，<b>正式使用就用这个</b>；Key 在程序目录的 <code>admin_key.txt</code> 里（<code>gw-</code> 开头那串）</td></tr>
+        </tbody>
+      </table>
+      <div class="doc-note">👉 看到「🔒 保存策略 / ✅ 应用计划 / 改 Key」都是灰的，先检查右上角是不是 <b>auditor（只读）</b>。换成「自定义 Key…」粘贴 <code>admin_key.txt</code> 里的 Key，按钮就恢复可点了。</div>
+      <div class="doc-note">🔑 页面数据全是空的、顶部出现红条「后端返回 401」，说明这次请求没带有效 Key（常见于刚启动就开始点，或 Key 被轮换过）。直接在红条里粘贴 <code>admin_key.txt</code> 的 Key 回车，之后这个浏览器会自动记住，不用每次粘。</div>
+
+      <h3>左边菜单各自管什么</h3>
+      <table>
+        <thead><tr><th>菜单</th><th>管什么</th><th>什么时候用</th></tr></thead>
+        <tbody>
+          <tr><td>📊 状态总览</td><td>运行状态、今日调用、预算用量、常见问题速查</td><td>每天进来先看一眼</td></tr>
+          <tr><td>🤖 智能体</td><td>注册「谁在用网关」：名字、能力、预算上限、暂停/恢复</td><td>接新业务时先建一个智能体拿 Key</td></tr>
+          <tr><td>📌 任务</td><td>跨 Agent 的任务派发与状态流转（待输入 / 待授权）</td><td>多智能体协作、长任务</td></tr>
+          <tr><td>🔧 策略配置</td><td>每个工具能干什么、多少钱要人工确认、每分钟几次；Copilot 批量改</td><td>上线前定规矩、出事前收口</td></tr>
+          <tr><td>⚡ 模型通道</td><td>上游大模型清单与 Key（加密保存）</td><td>第一次用要填真实 Key</td></tr>
+          <tr><td>🗝️ 通行证</td><td>老的租户级 Key（新业务请用「智能体」）</td><td>兼容旧系统</td></tr>
+          <tr><td>📋 审计日志</td><td>人话时间线：谁在什么时候调了什么、放行还是拦截</td><td>排查、留档、出事复盘</td></tr>
+          <tr><td>🛡️ 安全状态</td><td>注入检测 / SSRF / 预算熔断 / 脱敏等开关与一键自检</td><td>定期体检</td></tr>
+          <tr><td>👤 管理员</td><td>后台账号与角色（admin 可写 / auditor 只读）</td><td>给同事开只读账号</td></tr>
+          <tr><td>🚀 接入向导</td><td>选场景 → 选上游 → 自动建智能体、工具、策略，并给示例代码</td><td><b>第一次接入走这里最省事</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card doc">
+      <h2>🔧 策略配置：四个字段到底在说什么</h2>
+      <p class="card-desc">这一页就是给每个工具写“使用规矩”。网关在智能体真正调用工具之前，会用这套规矩判一次：放行（allow）/ 要人工确认（human_confirm）/ 直接拒绝（deny）。</p>
+      <table>
+        <thead><tr><th>字段</th><th>大白话</th><th>举例</th></tr></thead>
+        <tbody>
+          <tr><td><code>allowed_actions</code></td><td>这个工具允许做哪些动作，没列的就算越权</td><td><code>create,cancel</code> = 只准下单和撤单，不准查询、不准改价</td></tr>
+          <tr><td><code>amount_threshold</code></td><td>单次涉及金额超过多少，必须人来点头（0 = 不按金额拦）</td><td><code>100</code> = 超过 100 元的订单先挂起等人确认</td></tr>
+          <tr><td><code>rate_limit</code></td><td>每分钟最多调几次，防刷、防死循环</td><td><code>5</code> = 每分钟最多 5 次</td></tr>
+          <tr><td><code>policy_profile</code></td><td>用哪套“画像模板”当基线，决定整体的松紧程度</td><td><code>basic</code> 基本放行 / <code>standard</code> 标准业务 / <code>fintech</code> 只读</td></tr>
+        </tbody>
+      </table>
+      <h3>用截图里那个 create_order 走一遍</h3>
+      <ol>
+        <li>在「选择工具」里选 <code>create_order（high 风险）</code>。</li>
+        <li>JSON 里四个值分别是：允许 <code>create,cancel</code>；金额阈值 <code>100</code>；频率 <code>5</code> 次/分；画像就是当前生效的 basic / standard / fintech 之一。</li>
+        <li>意思是：这个下单工具只能下单/撤单，每分钟最多 5 次，超过 100 元的单子必须人工确认。</li>
+        <li>点「👀 先预览影响」，网关会告诉你这次改动会波及哪些工具、哪些智能体——<b>先看再存</b>。</li>
+        <li>点「💾 保存策略」才真正落库；保存后<b>下一次工具调用</b>就按新规矩判。</li>
+      </ol>
+      <h3>简单模式 vs 高级模式（JSON）</h3>
+      <ul>
+        <li><b>简单模式</b>：勾选框 + 三个数字，适合日常调参。</li>
+        <li><b>高级模式</b>：直接写 JSON，适合一次改多项、或复制粘贴别人给的配置。两种模式保存的是<b>同一个对象</b>，改完互相覆盖，不要同时开两个窗口各改一半。</li>
+      </ul>
+    </div>
+
+    <div class="card doc">
+      <h2>🤖 AI 策略助手（Copilot）到底能干什么</h2>
+      <p class="card-desc">它解决的是「不想一个个工具点，想一句话批量改」。流程是固定的五步，<b>它不会直接改你的配置</b>——一定要你勾了“确认”才落库。</p>
+      <ol>
+        <li><b>写一句中文</b>：例如「把所有工具切到 standard 标准业务」。</li>
+        <li><b>✨ 生成变更计划</b>：只做计算和对比，不写库。此时下方出现「📝 变更计划」。</li>
+        <li><b>看 diff</b>：每行是「工具名 + 字段 + 旧值 → 新值 + 会影响到哪些智能体」。红字是旧值，绿字是新值。</li>
+        <li><b>勾「我已核对上面的差异」→ ✅ 应用计划</b>：这时才真正改库，同时存一份回滚快照、写一条审计记录。</li>
+        <li><b>不满意就回滚</b>：在「历史变更（可回滚）」里点「回滚」，一键恢复成改之前的样子。</li>
+      </ol>
+      <div class="doc-note">⚠️ <b>它不是大模型，是关键词规则</b>：听到 <code>fintech / 金融 / 高安全</code> 就用只读画像；听到 <code>standard / 标准业务 / 电商 / 客服</code> 就用标准画像；听到 <code>basic / 基础 / 放行</code> 就用基础画像；<b>什么都没命中时，默认按 standard 处理</b>。所以「我要配置一份政务的 agent」这种话它听不懂，会把所有工具都刷成 basic → standard，那是兜底，不是它真懂了。</div>
+      <ul>
+        <li>它改的字段只有一个：<code>policy_profile</code>，并顺手把该模板对应的动作集合、金额阈值、频率一起套上。</li>
+        <li>它<b>不会</b>帮你新建智能体、改预算、写代码——那些去「🤖 智能体」和「🚀 接入向导」。</li>
+        <li>危险指令会被硬拦截（删除审计日志、关闭安全检测、fintech 往下降级），计划上方会出红条，且不给「应用」按钮。</li>
+      </ul>
+      <h3>可以直接抄的指令</h3>
+      <pre class="code">把所有工具切到 standard 标准业务
+把 create_order 和 calculator 收紧到 fintech 金融只读
+把 search_docs 放开到 basic 基础模式</pre>
+    </div>
+
+    <div class="card doc">
+      <h2>⚡ 模型通道：为什么填了 Key 才算接通</h2>
+      <p class="card-desc">这里列出网关可以调用的上游大模型。新装好时是三条<b>示例通道</b>，能看不能调——因为 Key 还是占位符。</p>
+      <table>
+        <thead><tr><th>列</th><th>含义</th></tr></thead>
+        <tbody>
+          <tr><td>名称 / 厂商 / 模型</td><td>这条通道叫什么、走哪家、用哪个模型名</td></tr>
+          <tr><td>状态</td><td>「启用」= 参与路由；停用后不会被选中</td></tr>
+          <tr><td>延迟</td><td>建库时登记的参考延迟，<b>不是实时测速</b>；真实表现要看审计日志里的耗时</td></tr>
+          <tr><td>改 Key</td><td>粘贴真实 Key，<b>加密入库</b>，前端不会再显示明文</td></tr>
+        </tbody>
+      </table>
+      <div class="doc-note">👉 示例通道的 Key 是 <code>REPLACE_WITH_REAL_KEY</code> 占位符。没填真 Key 时，走「接入向导 → 用演示上游走通」也能把整条链路（策略→审计→回滚）跑一遍，不花一分钱。</div>
+    </div>
+
+    <div class="card doc">
+      <h2>🔐 涉密控制（安全状态页最下方）</h2>
+      <p class="card-desc">给敏感业务加一道“硬闸”：数据密级不匹配就不放行，且不允许出公网。</p>
+      <ul>
+        <li><b>涉密模式</b>：开启后只选内网/本地上游通道（127.0.0.1、10.x、192.168.x、*.internal、无点主机名等），公网地址一律不选；</li>
+        <li><b>密级</b>：公开 &lt; 内部 &lt; 秘密 &lt; 机密。通道有“可承载密级”、工具有“可处理密级”，请求声明的密级高于它们就 403；</li>
+        <li><b>怎么声明</b>：请求头 <code>X-Data-Class: internal</code>，或 JSON 里加 <code>"data_level":"secret"</code>；不声明按“默认数据密级”算（默认 内部）；</li>
+        <li><b>缓存</b>：密级达到「秘密」及以上的请求，不读也不写响应缓存/语义缓存，避免缓存串密级；</li>
+        <li><b>留痕</b>：每次拒绝都会写一条审计（<code>classified_denied: level=…; 原因</code>），在「📋 审计日志」里能看到。</li>
+        <li><b>智能体授权密级</b>：调用方带 <code>X-Agent-Id</code>（可选 <code>X-Agent-Key</code>）时，智能体自身授权密级也要 ≥ 数据密级；两/三个演示 Agent 默认「内部」。</li>
+        <li><b>双人复核</b>：涉密模式下，高危工具（risk=high）除了人工确认，还要两名<b>不同</b>管理员在下方工单里批准，第二位批准后工单才算通过；同一人重复批准会被拒绝。</li>
+        <li><b>审计链校验</b>：点「🔎 校验审计链」可重算落库的哈希链（配置了 <code>GATEWAY_AUDIT_MAC_KEY</code> 还会校验 HMAC），任何一条被改都会报出来。</li>
+      </ul>
+      <div class="doc-note">🔐 停机落盘加密（可选）：服务器停止后执行
+        <code>python -m gateway.security.db_crypt seal --path gateway.db</code>（Key 放在 <code>GATEWAY_DB_SEAL_KEY</code>），
+        下次启动前 <code>unseal</code> 还原；删除原文件后用 AES-256-GCM 保存为 <code>gateway.db.sealed</code>。
+        要求强制加密可设 <code>GATEWAY_REQUIRE_ENCRYPTED_DB=1</code>，没装 SQLCipher 会直接拒绝启动而不是静默明文落盘。</div>
+      <div class="doc-note">⚠️ 开启前先把要用的内网模型加进「⚡ 模型通道」（例如 <code>http://127.0.0.1:11434/v1</code>），否则所有对话都会因为“没有内网通道”被拒绝。</div>
+    </div>
+
+    <div class="card doc">
+      <h2>✅ 第一次跑通：按这个顺序点</h2>
+      <ol>
+        <li>右上角切「自定义 Key…」，粘贴 <code>admin_key.txt</code> 里的 Key。</li>
+        <li>「⚡ 模型通道」填真实 Key；没有就先跳过。</li>
+        <li>「🚀 接入向导」→ 选一个场景 → 选「用演示上游走通」→ 自动生成 → 测试连接 → 复制示例代码。</li>
+        <li>「🔧 策略配置」把 <code>create_order</code> 的金额阈值、频率按业务调一下，保存。</li>
+        <li>「📋 审计日志」看有没有记录进来——有记录就说明整条链路是通的。</li>
+      </ol>
+      <h3>这一屏里哪些是“演示数据”</h3>
+      <table>
+        <thead><tr><th>内容</th><th>是真的吗</th></tr></thead>
+        <tbody>
+          <tr><td>界面、按钮、接口</td><td>✅ 全部真实，背后是本地 <code>gateway.db</code>，改了就真改</td></tr>
+          <tr><td>工具 create_order / calculator / search_docs</td><td>⚠️ 示例工具（本地桩），用来演示“策略拦截”</td></tr>
+          <tr><td>智能体「家庭物品管家演示Agent」等</td><td>⚠️ 演示 Agent，不是你的业务</td></tr>
+          <tr><td>三条模型通道</td><td>⚠️ 示例行，Key 是占位符，还没真正调过</td></tr>
+          <tr><td>审计日志里的记录</td><td>✅ 真实操作产生（含接入自检）</td></tr>
+        </tbody>
+      </table>
+      <div class="doc-note">📄 还有两份说明：程序目录的 <code>使用说明.txt</code>（怎么启动、怎么排错、怎么打包分发），以及「📊 状态总览」里的常见问题速查。</div>
+    </div>
+  </div>
+
+</div>
+</div>
+
+<!-- toast 容器 -->
+<div id="toast"></div>
+
+<!-- 注册 Agent 弹窗 -->
+<div class="modal-mask" id="agentModal">
+  <div class="modal">
+    <h3>注册新智能体</h3>
+    <div class="form-row"><label>名称</label><input id="agName" placeholder="如：家庭物品管家小程序"></div>
+    <div class="form-row"><label>能力标签（逗号分隔）</label><input id="agCaps" placeholder="chat, tools"></div>
+    <div class="form-row"><label>回调地址 callback_url（可空）</label><input id="agCb" placeholder="http://127.0.0.1:9000/callback"></div>
+    <div class="form-row"><label>预算上限（元，0=不限）</label><input type="number" id="agBudget" value="10"></div>
+    <div class="form-row"><label>风险等级</label>
+      <select id="agRisk"><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeAgentModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitAgent()">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 任务详情抽屉 -->
+<div class="modal-mask" id="taskDetailModal">
+  <div class="modal" style="width:760px;max-height:85vh;overflow-y:auto;">
+    <h3 id="tdTitle">任务详情</h3>
+    <div id="tdMeta" style="font-size:13px;color:#64748b;margin-bottom:12px;line-height:1.8;"></div>
+    <div id="tdWaitBanner"></div>
+    <h4 style="font-size:13px;margin:14px 0 8px;color:#475569;">时间线</h4>
+    <div class="timeline" id="tdTimeline"></div>
+    <div id="tdInputBox" style="display:none;">
+      <h4 style="font-size:13px;margin:14px 0 8px;color:#92400e;">提交输入并恢复</h4>
+      <div class="form-row">
+        <label>JSON 输入（任意对象）</label>
+        <textarea id="taskInputPayload" rows="5" placeholder='{"city":"北京"}'></textarea>
+      </div>
+      <div style="text-align:right;">
+        <button class="btn btn-primary write-guard" onclick="submitTaskInput()">提交输入并恢复</button>
+      </div>
+    </div>
+    <div id="tdAuthBox" style="display:none;">
+      <h4 style="font-size:13px;margin:14px 0 8px;color:#991b1b;">授权决策</h4>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button class="btn btn-danger write-guard" onclick="authorizeTask(false)">拒绝</button>
+        <button class="btn btn-success write-guard" onclick="authorizeTask(true)">批准</button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeTaskDetail()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const t=t=>document.getElementById(t),e=location.origin;let n="",a="master",s=[],o={scenario:null,generated:null,tested:!1},i=null;function toast(e,n=!0){const a=document.createElement("div");a.className="toast-item "+(n?"ok":"err"),a.textContent=e,t("toast").appendChild(a),setTimeout(()=>a.remove(),3200)}function d(){return"auditor"!==a}async function l(t,a={}){let s;a.headers=Object.assign({"X-Admin-Key":n,"Content-Type":"application/json"},a.headers||{});try{s=await fetch(e+t,a)}catch(t){throw new Error("网络错误：连不上后端，请确认服务已启动")}let o=null;try{o=await s.json()}catch(t){}if(!s.ok){401===s.status&&showAuth();let t;throw t=o&&o.error&&o.error.message?o.error.message:o&&"string"==typeof o.detail?o.detail:o&&Array.isArray(o.detail)?o.detail.map(t=>t.msg).join("；"):"请求失败（HTTP "+s.status+"）",new Error(t)}return o}function esc(t){return String(null==t?"":t).replace(/[&<>"]/g,t=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[t]))}const c={dashboard:"状态总览",agents:"智能体注册表",tasks:"任务调度",tools:"工具策略与 Copilot",channels:"模型通道",tenants:"通行证",logs:"审计日志",security:"安全状态",users:"管理员账号",guide:"三步接入向导",manual:"使用说明",cost:"成本归因"};function switchTab(e){document.querySelectorAll(".nav-item").forEach(t=>t.classList.toggle("active",t.dataset.tab===e)),document.querySelectorAll(".section").forEach(t=>t.classList.remove("active")),t("sec-"+e).classList.add("active"),t("pageTitle").textContent=c[e]||"","dashboard"===e&&m(),"agents"===e&&p(),"tasks"===e?(O(),H()):E(),"tools"===e&&(b(),f()),"channels"===e&&h(),"tenants"===e&&_(),"logs"===e&&k(),"security"===e&&(w(),loadClassified());"cost"===e&&loadCost(),"users"===e&&v(),"guide"===e&&T()}function r(){t("readonlyBanner").style.display=d()?"none":"block",document.querySelectorAll(".write-guard").forEach(t=>{t.disabled=!d()});Object.keys({btnNewAgent:1,btnSavePolicy:1,btnApplyCopilot:1,btnAddTenant:1,btnAddUser:1}).forEach(e=>{const n=t(e);n&&(n.disabled=!d())})}async function u(){try{const e=await l("/admin/mode"),n=t("modeBadge");n.textContent=("professional"===e.mode?"专业模式 · ":"单机模式 · ")+e.storage_engine,n.title=e.note||"",t("modeNote").textContent=e.note||""}catch(t){}}async function m(){let e;try{e=await l("/admin/overview")}catch(t){return toast(t.message,!1),void 0}t("ovRunningDot").className="dot "+(e.running?"dot-green":"dot-gray"),t("ovRunning").textContent=e.running?"运行中":"已停止",t("ovRunningSub").textContent=e.running?"所有模块就绪":"请检查后端进程",t("ovPrivacy").innerHTML=e.privacy_protected?'<span class="badge badge-green">已开启</span>':'<span class="badge badge-red">未开启</span>',t("ovPrivacySub").textContent=e.privacy_protected?"日志与响应中的敏感字段会被脱敏":"敏感字段不会被脱敏",t("ovMode").textContent="professional"===e.mode?"专业":"便携",t("ovStorage").textContent="存储引擎："+e.storage_engine+("redis"===e.storage_engine?"（多副本共享）":"（单文件 SQLite）"),t("ovCalls").textContent=e.today_calls,t("ovBudgetUsed").textContent=Number(e.budget_used).toFixed(2),t("ovBudgetLimit").textContent=Number(e.budget_limit).toFixed(2);const n=e.budget_limit>0?Math.min(100,e.budget_used/e.budget_limit*100):0,a=t("ovBudgetBar");a.style.width=n+"%",a.className=n>80?"hot":"",t("ovAnomaly").textContent=e.anomaly_count,t("ovAgentsOnline").textContent=e.agents_online+" / "+e.agents_total,t("ovAgentsTotal").textContent=e.agents_total,t("ovTools").textContent=e.tools_count,t("ovChannels").textContent=e.channels_enabled,t("ovNextDesc").textContent=0===e.agents_total?"网关已就绪。还没有接任何业务，跟着 3 分钟向导跑通第一个智能体。":"网关运行正常。可以继续加智能体，或去「策略配置 / 审计日志」看看运行情况。"}async function p(){const e=t("agentGrid");let n;e.innerHTML='<div class="empty-state"><div class="big">加载中…</div></div>';try{n=await l("/admin/agents")}catch(t){return toast(t.message,!1),void 0}if(!n.length)return e.innerHTML='<div class="empty-state"><div class="big">还没有智能体</div><div>点击这里 <a onclick="switchTab(\'guide\')">用模板创建第一个</a>，或右上角手动注册。</div></div>',void 0;e.innerHTML="",n.forEach(t=>{const[n,a]={online:["dot-green","在线"],offline:["dot-gray","离线"],paused:["dot-yellow","已暂停"]}[t.status]||["dot-gray",t.status],[s,o]={low:["badge-green","low"],medium:["badge-yellow","medium"],high:["badge-red","high"]}[t.risk_level]||["badge-gray",t.risk_level],i=t.budget_limit>0?Math.min(100,(t.budget_used||0)/t.budget_limit*100):0,d=document.createElement("div");d.className="agent-card",d.innerHTML=`\n      <div class="agent-head">\n        <span class="dot ${n}"></span>\n        <span class="name">${esc(t.name)}</span>\n        <span class="badge ${s}" style="margin-left:auto;">${o} 风险</span>\n      </div>\n      <div class="agent-meta">${(t.capabilities||[]).map(t=>'<span class="chip">'+esc(t)+"</span>").join("")||'<span style="color:#94a3b8;">无能力标签</span>'}</div>\n      <div class="agent-meta">今日调用：<b>${t.today_calls||0}</b> 次 · 凭证：${esc(t.credential_masked||"enc:***")}</div>\n      <div class="agent-meta">预算：¥${Number(t.budget_used||0).toFixed(2)} / ¥${Number(t.budget_limit||0).toFixed(2)}</div>\n      <div class="progress"><i class="${i>80?"hot":""}" style="width:${i}%"></i></div>\n      <div class="agent-actions">\n        <button class="btn btn-sm" onclick="testAgent('${esc(t.agent_id)}')">测试连接</button>\n        <button class="btn btn-sm" onclick="viewAgentTools('${esc(t.name)}', ${JSON.stringify((t.bound_tools||[]).map(esc))})">查看策略</button>\n        <button class="btn btn-sm ${"paused"===t.status?"btn-success":"btn-warn"} write-guard" onclick="pauseResumeAgent('${esc(t.agent_id)}','${t.status}')">${"paused"===t.status?"恢复":"暂停"}</button>\n      </div>`,e.appendChild(d)}),r()}function viewAgentTools(t,e){toast(`「${t}」绑定工具：${e.length?e.join("、"):"（无，走全局策略）"}。去「策略配置」调整。`),switchTab("tools")}async function testAgent(t){try{const e=await l(`/admin/agents/${encodeURIComponent(t)}/test_connection`,{method:"POST"});toast((e.ok?"✅ ":"⚠️ ")+(e.detail||""),!!e.ok)}catch(t){toast(t.message,!1)}}async function pauseResumeAgent(t,e){if(!d())return toast("审计员只读，不能操作",!1),void 0;const n="paused"===e?"resume":"pause";try{toast(`已${"resume"===n?"恢复":"暂停"}（当前状态：${(await l(`/admin/agents/${encodeURIComponent(t)}/${n}`,{method:"POST"})).status}）`),p()}catch(t){toast(t.message,!1)}}function openAgentModal(){if(!d())return toast("审计员只读",!1),void 0;t("agentModal").classList.add("show")}function closeAgentModal(){t("agentModal").classList.remove("show")}async function submitAgent(){const e={name:t("agName").value.trim(),capabilities:t("agCaps").value.split(",").map(t=>t.trim()).filter(Boolean),callback_url:t("agCb").value.trim(),heartbeat_interval:60,budget_limit:parseFloat(t("agBudget").value)||0,risk_level:t("agRisk").value};if(!e.name)return toast("名称不能为空",!1),void 0;try{const n=await l("/admin/agents",{method:"POST",body:JSON.stringify(e)});closeAgentModal(),t("agentGrid").insertAdjacentHTML("afterbegin",`<div class="card" style="border:2px solid #86efac;">\n        <h2>✅ 已创建：${esc(n.agent_name)}</h2>\n        <p class="card-desc">下面这串凭证只显示这一次，关闭后无法再找回，请立即复制保存。</p>\n        <div class="cred-box">${esc(n.credential)}</div>\n        <button class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText('${esc(n.credential).replace(/'/g,"\\'")}');toast('凭证已复制')">📋 复制凭证</button>\n        <p class="card-desc" style="margin-top:10px;">如不慎丢失，请到模型通道/密钥管理轮换一把新的。</p>\n      </div>`),p()}catch(t){toast(t.message,!1)}}function setPolicyMode(e){t("modeSimple").className="simple"===e?"btn btn-primary btn-sm":"btn btn-sm",t("modeAdvanced").className="advanced"===e?"btn btn-primary btn-sm":"btn btn-sm",t("simpleForm").style.display="simple"===e?"block":"none",t("advancedForm").style.display="advanced"===e?"block":"none"}async function b(){try{s=await l("/admin/tools")}catch(t){return toast(t.message,!1),void 0}const e=t("polTool");e.innerHTML="",s.forEach(t=>{const n=document.createElement("option");n.value=t.id,n.textContent=t.name+(t.risk_level?`（${t.risk_level} 风险）`:""),e.appendChild(n)}),onPolToolChange()}function y(){return s.find(e=>e.id===t("polTool").value)||null}function onPolToolChange(){const e=y();if(!e)return;const n=e.policies&&e.policies[0]||{},a=(n.allowed_actions||"query").split(",").map(t=>t.trim()).filter(Boolean),s=t("actionChecks");s.innerHTML="",["query","get","list","create","update","delete"].forEach(t=>{const e=document.createElement("label");e.style.cssText="font-size:13px;font-weight:normal;",e.innerHTML=`<input type="checkbox" value="${t}" ${a.includes(t)?"checked":""}> ${t}`,s.appendChild(e)}),t("polAmount").value=n.amount_threshold||0,t("polRate").value=n.rate_limit||60,t("polProfile").value=n.policy_profile||"standard",t("polJson").value=JSON.stringify({allowed_actions:n.allowed_actions||"query",amount_threshold:n.amount_threshold||0,rate_limit:n.rate_limit||60,policy_profile:n.policy_profile||"standard"},null,2),t("impactBox").style.display="none"}async function previewImpact(){const e=y();if(!e)return;const n=t("polProfile").value;try{const a=await l(`/admin/policy/impact?tool_name=${encodeURIComponent(e.name)}&new_profile=${n}`),s=t("impactBox");s.style.display="block",s.innerHTML=`👀 <b>影响预览</b>：将影响 <b>${a.affects_tools.length}</b> 个工具（${esc(a.affects_tools.join("、"))}），波及 <b>${a.affects_agents.length}</b> 个智能体（${a.affects_agents.length?esc(a.affects_agents.join("、")):"无"}）。<br>新策略：profile=${a.proposed.policy_profile}，允许动作=${esc(a.proposed.allowed_actions)}，金额阈值=${a.proposed.amount_threshold}，频率=${a.proposed.rate_limit}/分。`}catch(t){toast(t.message,!1)}}async function savePolicy(){if(!d())return toast("审计员只读",!1),void 0;const e=y();if(!e)return;let n;if("none"!==t("simpleForm").style.display){n={allowed_actions:[...document.querySelectorAll("#actionChecks input:checked")].map(t=>t.value).join(",")||"query",param_rules:{},amount_threshold:parseFloat(t("polAmount").value)||0,rate_limit:parseInt(t("polRate").value)||60,policy_profile:t("polProfile").value}}else try{n=JSON.parse(t("polJson").value)}catch(t){return toast("JSON 格式不对",!1),void 0}try{await l(`/admin/tools/${e.id}/policy`,{method:"PUT",body:JSON.stringify(n)}),toast("策略已保存"),b()}catch(t){toast(t.message,!1)}}async function planCopilot(){const e=t("copilotInstr").value.trim();if(!e)return toast("先写一句指令",!1),void 0;try{i=await l("/admin/copilot/plan",{method:"POST",body:JSON.stringify({instruction:e})}),g()}catch(t){toast(t.message,!1)}}function g(){const e=t("copilotPlanBox");if(e.style.display="block",!i)return e.innerHTML="",t("copilotApplyRow").style.display="none",void 0;let n='<h3 style="font-size:14px;margin:8px 0;">📝 变更计划</h3>';i.dangerous&&(n+=`<div class="danger-banner">🚫 <b>危险操作，已被禁止应用：</b>${esc(i.dangerous_reasons.join("；"))}。请换一种说法。</div>`),(i.diff||[]).forEach(t=>{n+=`<div class="diff-row">\n      <span class="badge badge-gray">${esc(t.tool)}</span>\n      <span>${esc(t.field)}</span>\n      <span class="old">${esc(t.old_value)}</span> →\n      <span class="new">${esc(t.new_value)}</span>\n      <span style="color:#94a3b8;font-size:12px;">影响：${(t.affects_agents||[]).map(esc).join("、")||"无"}</span>\n    </div>`}),e.innerHTML=n,t("copilotApplyRow").style.display=i.dangerous?"none":"block",refreshApplyBtn()}function refreshApplyBtn(){const e=t("copilotConfirm").checked&&i&&!i.dangerous&&d();t("btnApplyCopilot").disabled=!e}async function applyCopilot(){if(!d())return toast("审计员只读",!1),void 0;try{const e=await l("/admin/copilot/apply",{method:"POST",body:JSON.stringify({plan_id:i.plan_id,confirmed:!0})}),n=t("copilotResult");n.style.display="block";let a=`<div class="info-banner">✅ 已应用：${esc((e.applied||[]).join("、"))||"无"}。`;e.blocked&&e.blocked.length&&(a+=`<br>⚠️ 被刚性拦截：${e.blocked.map(t=>esc(t.tool)+"（"+esc(t.reason)+"）").join("；")}。`),a+=`<br>回滚 ID：<code>${esc(e.rollback_id)}</code>\n      <button class="btn btn-sm btn-warn" style="margin-left:10px;" onclick="rollback('${esc(e.rollback_id)}')">↩️ 一键回滚</button></div>`,n.innerHTML=a,i=null,g(),f(),b()}catch(t){toast(t.message,!1)}}async function rollback(t){if(!d())return toast("审计员只读",!1),void 0;try{toast(`已回滚：${((await l(`/admin/copilot/rollback/${encodeURIComponent(t)}`,{method:"POST"})).restored||[]).join("、")}`),f(),b()}catch(t){toast(t.message,!1)}}async function f(){const t=document.querySelector("#copilotHistoryTable tbody");try{const e=await l("/admin/copilot/history");if(t.innerHTML="",!e.length)return t.innerHTML='<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:16px;">还没有历史变更</td></tr>',void 0;e.forEach(e=>{const n=document.createElement("tr");n.innerHTML=`<td>${esc((e.created_at||"").slice(0,16).replace("T"," "))}</td>\n        <td><span class="badge ${"rollback"===e.action?"badge-yellow":"badge-blue"}">${esc(e.action)}</span></td>\n        <td style="max-width:260px;">${esc(e.instruction)}</td>\n        <td>${(e.applied_tools||[]).map(esc).join("、")}</td>\n        <td>${"apply"===e.action?`<button class="btn btn-sm btn-warn write-guard" onclick="rollback('${esc(e.rollback_id)}')">回滚</button>`:"-"}</td>`,t.appendChild(n)})}catch(e){t.innerHTML=""}r()}async function h(){const t=document.querySelector("#channelTable tbody");try{const e=await l("/admin/channels");t.innerHTML="",e.forEach(e=>{const n=document.createElement("tr");n.innerHTML=`<td>${esc(e.name)}</td><td>${esc(e.provider)}</td><td>${esc(e.model)}</td>\n        <td><span class="badge ${e.enabled?"badge-green":"badge-gray"}">${e.enabled?"启用":"停用"}</span></td>\n        <td>${e.latency_ms?Math.round(e.latency_ms)+"ms":"-"}</td>\n        <td><button class="btn btn-sm write-guard" onclick="editKey('${e.id}','${esc(e.name)}')">改 Key</button></td>`,t.appendChild(n)})}catch(t){toast(t.message,!1)}r()}async function editKey(t,e){if(!d())return toast("审计员只读",!1),void 0;const n=prompt("输入 "+e+" 的新 API Key：");if(n&&n.trim())try{await l("/admin/channels/"+t,{method:"PUT",body:JSON.stringify({api_key:n.trim()})}),toast("Key 已加密写入")}catch(t){toast(t.message,!1)}}async function _(){const t=document.querySelector("#tenantTable tbody");try{const e=await l("/admin/tenants");t.innerHTML="",e.forEach(e=>{const n=document.createElement("tr"),a=(e.api_key||"").slice(0,10)+"***";n.innerHTML=`<td>${esc(e.name)}</td><td><code>${esc(a)}</code></td>\n        <td>${e.rate_limit}/分</td>\n        <td><span class="badge ${e.enabled?"badge-green":"badge-red"}">${e.enabled?"启用":"停用"}</span></td>`,t.appendChild(n)})}catch(t){toast(t.message,!1)}}async function addTenant(){if(!d())return toast("审计员只读",!1),void 0;const t=prompt("通行证名称：");if(t)try{const e=await l("/admin/tenants",{method:"POST",body:JSON.stringify({name:t})});alert("已创建！\n\nKey（只显示这一次）：\n"+e.api_key+"\n\n请立即复制保存。"),_()}catch(t){toast(t.message,!1)}}async function v(){const t=document.querySelector("#userTable tbody");try{const e=await l("/admin/users");t.innerHTML="",e.forEach(e=>{const n=document.createElement("tr");n.innerHTML=`<td>${esc(e.name)}</td>\n        <td><span class="badge ${"admin"===e.role?"badge-blue":"badge-yellow"}">${"admin"===e.role?"管理员":"审计员"}</span></td>\n        <td><code>${esc(e.admin_key_masked)}</code></td>\n        <td><span class="badge ${e.enabled?"badge-green":"badge-red"}">${e.enabled?"启用":"停用"}</span></td>\n        <td><button class="btn btn-sm btn-danger write-guard" onclick="delUser('${e.id}','${esc(e.name)}')">删除</button></td>`,t.appendChild(n)})}catch(t){toast(t.message,!1)}r()}async function addUser(){if(!d())return toast("审计员只读",!1),void 0;const t=prompt("姓名：");if(!t)return;const e=prompt("角色：admin=可写 / auditor=只读","admin");if(e)try{const n=await l("/admin/users",{method:"POST",body:JSON.stringify({name:t,role:e})});alert("已添加！\n\n姓名："+n.name+"\n角色："+n.role+"\n登录 Key（只显示这一次）：\n"+n.admin_key+"\n\n请立即复制；轮换请到安全状态页。"),v()}catch(t){toast(t.message,!1)}}async function delUser(t,e){if(!d())return toast("审计员只读",!1),void 0;if(confirm("确认删除管理员「"+e+"」？"))try{await l("/admin/users/"+t,{method:"DELETE"}),toast("已删除"),v()}catch(t){toast(t.message,!1)}}function $(t){const e=(t.created_at||"").slice(11,16);if(t.tool_name){let n=`${e} 调用工具 <b>${esc(t.tool_name)}</b>`;t.tool_action&&(n+=`（动作 ${esc(t.tool_action)}）`);return n+=`，<b>${{deny:"被拦截",human_confirm:"等待人工确认",allow:"放行"}[t.decision]||t.decision||"已处理"}</b>`,t.status_code&&(n+=`，HTTP ${t.status_code}`),null!=t.latency_ms&&(n+=`，耗时 ${Math.round(t.latency_ms)}ms`),n}const n=t.path||"";let a;a=n.includes("/chat/completions")?"发起了一次对话补全":n.includes("/tools/call")?"发起了一次工具调用":n.includes("/embeddings")?"发起了一次向量嵌入":n.includes("/images")?"发起了一次图像生成":n.includes("/copilot/apply")?"管理员应用了一条 Copilot 策略":n.includes("/copilot/rollback")?"管理员回滚了一次策略变更":n.includes("/onboarding/test")?"跑了一次接入自检":`${t.method||""} ${esc(n)}`;let s=`${e} ${a}`;return t.model&&(s+=`（模型 ${esc(t.model)}）`),t.status_code>=500?s+=`，<b>异常 HTTP ${t.status_code}</b>`:t.status_code&&(s+=`，HTTP ${t.status_code}`),t.is_cache_hit&&(s+="，命中缓存"),t.cost&&(s+=`，花费 ¥${Number(t.cost).toFixed(4)}`),null!=t.latency_ms&&(s+=`，耗时 ${Math.round(t.latency_ms)}ms`),s}async function k(){const e=t("logTimeline");try{const t=await l("/admin/logs?limit=50");if(!t.length)return e.innerHTML='<div class="empty-state"><div class="big">还没有日志</div>调用一次接口后会在这里看到人话记录。</div>',void 0;e.innerHTML="",t.forEach(t=>{const n=t.status_code>=500||"deny"===t.decision,a="human_confirm"===t.decision,s=document.createElement("div");s.className="tl-item "+(n?"bad":a?"warn":"");let o="";(t.chain_hash||t.decision_event)&&(o=`<details class="hash-det"><summary>展开查看哈希校验</summary>\n          <pre>chain_hash: ${esc(t.chain_hash||"-")}\ndecision_event: ${esc(t.decision_event||"-")}\nrequest_id: ${esc(t.request_id||"-")}</pre></details>`),s.innerHTML=`<div class="tl-text">${$(t)}</div>\n        <div class="tl-meta">${esc((t.created_at||"").slice(0,10))}${t.operator?" · 操作人 "+esc(t.operator):""}${t.tenant_id?" · tenant "+esc(t.tenant_id):""}${t.is_cache_hit?" · 缓存命中":""}</div>\n        ${o}`,e.appendChild(s)})}catch(t){e.innerHTML='<div class="empty-state">加载失败：'+esc(t.message)+"</div>"}}async function w(){const e=t("securityList");try{const t=(await l("/admin/overview")).security||{},n={prompt_inject_enabled:"提示词注入检测",ssrf_protection_enabled:"出站 SSRF 防护",session_budget_enabled:"会话预算熔断",fingerprint_enabled:"死循环指纹识别",desensitize_enabled:"PII 字段脱敏"};e.innerHTML="<table><thead><tr><th>防护项</th><th>状态</th></tr></thead><tbody>"+Object.keys(n).map(e=>`<tr><td>${n[e]}</td>\n        <td><span class="badge ${t[e]?"badge-green":"badge-red"}">${t[e]?"已开启":"已关闭"}</span></td></tr>`).join("")+"</tbody></table>"}catch(t){e.innerHTML='<div class="empty-state">'+esc(t.message)+"</div>"}try{const e=await l("/admin/selfcheck");t("selfcheckBox").innerHTML=`<div class="info-banner">自检结论：<b>${esc(e.summary)}</b></div>`+e.checks.map(t=>`<div style="padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">\n        <span class="badge ${t.ok?"badge-green":"badge-red"}">${t.ok?"通过":"未通过"}</span>\n        <b>${esc(t.item)}</b> — ${esc(t.detail)}\n        <div style="color:#64748b;font-size:12px;margin-top:3px;">建议：${esc(t.fix)}</div></div>`).join("")}catch(e){t("selfcheckBox").innerHTML=""}}async function T(){try{const e=await l("/admin/onboarding/scenarios"),n=t("scenarioGrid");n.innerHTML="",e.forEach(t=>{const e=document.createElement("div");e.className="scenario-card"+(o.scenario===t.key?" selected":""),e.innerHTML=`<h3>${esc(t.name)}</h3>\n        <p>自带工具：${(t.tools||[]).map(t=>esc(t.name)).join("、")}<br>\n        建议策略：${t.policy_profile}${t.level?" · L"+t.level+(t.level_name?" "+t.level_name:""):""}</p>`,e.onclick=()=>{o.scenario=t.key,toast("已选择："+t.name+(t.level?"（L"+t.level+" "+t.level_name+"）":"")),T()},n.appendChild(e)})}catch(t){toast(t.message,!1)}}function showWStep(e){t("wStep1").style.display=1===e?"block":"none",t("wStep2").style.display=2===e?"block":"none",t("wStep3").style.display=3===e?"block":"none",[["gs1",1],["gs2",2],["gs3",3]].forEach(([n,a])=>{const el=t(n);el.className="step"+(a<e?" done":a===e?" current":"");el.style.cursor="pointer";el.onclick=()=>{if(a===1)showWStep(1);else if(a===2){o.scenario?showWStep(2):toast("先点选一个场景",!1)}else{o.generated?showWStep(3):toast("先完成「自动生成」",!1)}}})}function wStep1Next(){if(!o.scenario)return toast("先点选一个场景",!1),void 0;showWStep(2)}function upstreamChange(){}async function wGenerate(){if(!d())return toast("审计员只读，不能创建",!1),void 0;const e="demo"===document.querySelector("input[name=upstream]:checked").value,n=e?"":t("wApiKey").value.trim();const _g=t("btnWGen");_g&&(_g.disabled=!0,_g.textContent="生成中…");try{const t=await l("/admin/onboarding/generate",{method:"POST",body:JSON.stringify({scenario:o.scenario,use_demo_upstream:e,api_key:n})});o.generated=t,o.tested=!1,x(),showWStep(3)}catch(t){toast(t.message,!1)}finally{_g&&(_g.disabled=!1,_g.textContent="✨ 自动生成")}}function x(){const e=o.generated;if(!e)return;t("wStep3").innerHTML=`\n    <h3 style="font-size:15px;margin-bottom:10px;">✅ 已自动建好</h3>\n    <div class="info-banner">\n      智能体：<b>${esc(e.agent_name)}</b>（${esc(e.agent_id)}）<br>\n      策略：profile=${esc(e.policy.policy_profile)}，允许动作=${esc(e.policy.allowed_actions)}，\n      金额阈值=${e.policy.amount_threshold}，频率=${e.policy.rate_limit}/分。\n    </div>\n    ${e.credential?`<div class="cred-box">一次性凭证：${esc(e.credential)}\n      <button class="btn btn-sm btn-primary" style="margin-left:8px;" onclick="navigator.clipboard.writeText('${esc(e.credential).replace(/'/g,"\\'")}');toast('凭证已复制')">📋 复制</button></div>`:""}\n    <div style="margin:12px 0;">\n      <button class="btn btn-success btn-lg" id="btnWTest" onclick="wTest()">🧪 测试连接</button>\n    </div>\n    <div id="wTestResult"></div>\n    <div id="wCodeBox" style="display:none;">\n      <h3 style="font-size:14px;margin:14px 0 8px;">📟 你的接入代码</h3>\n      <pre class="code" id="wCode"></pre>\n      <button class="btn btn-sm" style="margin-top:8px;" onclick="navigator.clipboard.writeText(document.getElementById('wCode').textContent);toast('代码已复制')">📋 复制代码</button>\n    </div>`}async function wTest(){const e=o.generated;if(e){t("btnWTest").disabled=!0;try{const n=await l("/admin/onboarding/test",{method:"POST",body:JSON.stringify({agent_id:e.agent_id})});t("wTestResult").innerHTML=`<div class="info-banner">✅ ${esc(n.detail)}</div>`,t("wCodeBox").style.display="block",t("wCode").textContent=e.code_snippet||"(后端未返回 code_snippet)",toast("测试通过"),p()}catch(e){t("wTestResult").innerHTML=`<div class="danger-banner">${esc(e.message)}</div>`}finally{t("btnWTest").disabled=!1}}}document.querySelectorAll(".nav-item").forEach(t=>t.onclick=()=>switchTab(t.dataset.tab)),t("roleSel").onchange=()=>{const e=t("roleSel").value;"master"===e?(n="gw-admin-master-key",a="master",t("customKey").style.display="none"):"auditor"===e?(n="gw-admin-auditor-key",a="auditor",t("customKey").style.display="none"):(a="custom",t("customKey").style.display="inline-block",n=t("customKey").value.trim()),r(),P()},t("customKey").onkeydown=e=>{"Enter"===e.key&&(n=t("customKey").value.trim(),P())};let C="",S=null,L=null;const M={submitted:["badge-gray","submitted · 已提交"],working:["badge-blue","working · 运行中"],input_required:["badge-yellow","input_required · 待输入"],auth_required:["badge-red","auth_required · 待授权"],completed:["badge-green","completed · 已完成"],failed:["badge-red","failed · 失败"],canceled:["badge-gray","canceled · 已取消"],rejected:["badge-gray","rejected · 已拒绝"]};function H(){E(),S=setInterval(()=>{L||O(!0)},8e3)}function E(){S&&(clearInterval(S),S=null)}function N(t){return t?t.length>18?t.slice(0,14)+"…":t:"-"}async function O(e=!1){const n=t("taskTableBody");e||(n.innerHTML='<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:18px;">加载中…</td></tr>');try{const e=await l("/admin/overview");t("statTasksTotal").textContent=null!=e.tasks_total?e.tasks_total:"-",t("statTasksWorking").textContent=null!=e.tasks_working?e.tasks_working:"-",t("statTasksInterrupted").textContent=null!=e.tasks_interrupted?e.tasks_interrupted:"-",t("statTasksCompleted").textContent=null!=e.tasks_completed?e.tasks_completed:"-"}catch(t){e||toast(t.message,!1)}try{let t=[];if(C){const e=C.split(",").filter(Boolean);t=(await Promise.all(e.map(t=>l("/admin/tasks?state="+encodeURIComponent(t))))).flat(),t.sort((t,e)=>(e.updated_at||"").localeCompare(t.updated_at||""))}else t=await l("/admin/tasks");if(!t.length)return n.innerHTML='<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:24px;">暂无任务，用上方「发起任务」派发一条试试。</td></tr>',void 0;n.innerHTML="",t.forEach(t=>{const[e,a]=M[t.state]||["badge-gray",t.state],s=document.createElement("tr");s.innerHTML=`\n        <td><code title="${esc(t.task_id)}">${esc(N(t.task_id))}</code></td>\n        <td><span class="chip">${esc(t.skill)}</span></td>\n        <td>${esc(t.title||"-")}</td>\n        <td><code style="font-size:12px;">${esc(N(t.target_agent_id||"-"))}</code></td>\n        <td><span class="badge ${e}">${a}</span></td>\n        <td>${t.parent_task_id?'<code style="font-size:11px;">'+esc(N(t.parent_task_id))+"</code>":"-"}</td>\n        <td style="font-size:12px;color:#64748b;">${esc((t.updated_at||"").slice(0,16).replace("T"," "))}</td>\n        <td><button class="btn btn-sm" onclick="openTaskDetail('${esc(t.task_id)}')">详情</button></td>`,n.appendChild(s)})}catch(t){e||(n.innerHTML='<tr><td colspan="8" style="text-align:center;color:#991b1b;padding:18px;">加载失败：'+esc(t.message)+"</td></tr>")}}async function dispatchTask(){if(!d())return toast("审计员只读，不能派发任务",!1),void 0;const e=t("taskSkill").value.trim(),n=t("taskTitle").value.trim();if(!e)return toast("请填写 skill",!1),void 0;try{const a=await l("/admin/tasks/dispatch",{method:"POST",body:JSON.stringify({skill:e,title:n})});"rejected"===a.state?toast("无在线 Agent 可承接该技能「"+e+"」",!1):(toast("✅ 已派发："+a.task_id+" → "+(a.agent_id||"无")),t("taskSkill").value="",t("taskTitle").value=""),O();try{m()}catch(t){}}catch(t){toast(t.message,!1)}}async function openTaskDetail(e){L=e,t("taskDetailModal").classList.add("show"),await A()}function closeTaskDetail(){L=null,t("taskDetailModal").classList.remove("show"),O(!0)}async function A(){if(L)try{const e=await l("/admin/tasks/"+encodeURIComponent(L));t("tdTitle").textContent="任务："+(e.title||e.task_id),t("tdMeta").innerHTML=`\n      <b>task_id</b>：<code>${esc(e.task_id)}</code><br>\n      <b>skill</b>：${esc(e.skill)} · <b>state</b>：<span class="badge ${(M[e.state]||["badge-gray",""])[0]}">${esc(e.state)}</span><br>\n      <b>target_agent</b>：<code>${esc(e.target_agent_id||"-")}</code> ·\n      <b>result_type</b>：${esc(e.result_type||"-")} ·\n      <b>inflight</b>：${e.inflight||0}<br>\n      <b>created_at</b>：${esc((e.created_at||"").slice(0,19).replace("T"," "))} ·\n      <b>updated_at</b>：${esc((e.updated_at||"").slice(0,19).replace("T"," "))} ·\n      <b>completed_at</b>：${esc((e.completed_at||"").slice(0,19).replace("T"," ")||"-")}\n      ${e.parent_task_id?"<br><b>parent_task_id</b>：<code>"+esc(e.parent_task_id)+"</code>":""}\n      ${e.wait_reason?"<br><b>wait_reason</b>："+esc(e.wait_reason):""}\n      ${e.result_summary?"<br><b>result_summary</b>："+esc(e.result_summary):""}\n    `;const n=t("tdWaitBanner");"input_required"===e.state?(n.innerHTML=`<div class="readonly-banner" style="margin-top:10px;">\n        ⏸ <b>等待人工输入</b>（taskId 持久，可断开后凭 taskId 恢复）<br>\n        <span style="font-size:12px;color:#92400e;">wait_reason：${esc(e.wait_reason||"需要补充输入")}</span></div>`,t("tdInputBox").style.display="block",t("tdAuthBox").style.display="none"):"auth_required"===e.state?(n.innerHTML=`<div class="danger-banner" style="margin-top:10px;">\n        🔐 <b>等待授权</b> — ${esc(e.wait_reason||"此操作需要人工批准")}</div>`,t("tdInputBox").style.display="none",t("tdAuthBox").style.display="block"):(n.innerHTML="",t("tdInputBox").style.display="none",t("tdAuthBox").style.display="none");const a=t("tdTimeline");a.innerHTML="",(e.timeline||[]).forEach(t=>{const e="rejected"===t.to||"failed"===t.to,n="input_required"===t.to||"auth_required"===t.to,s=document.createElement("div");s.className="tl-item"+(e?" bad":n?" warn":""),s.innerHTML=`<div class="tl-text"><span class="badge badge-gray" style="font-size:11px;">${esc(t.from||"-")}</span>\n          → <span class="badge badge-blue" style="font-size:11px;">${esc(t.to)}</span>\n          ${t.note?'<div style="margin-top:4px;color:#334155;">'+esc(t.note)+"</div>":""}\n        </div>\n        <div class="tl-meta">${esc((t.at||"").slice(0,19).replace("T"," "))}</div>`,a.appendChild(s)})}catch(t){toast(t.message,!1)}}async function submitTaskInput(){if(!d())return toast("审计员只读",!1),void 0;let e;const n=t("taskInputPayload").value.trim();if(n)try{e=JSON.parse(n)}catch(t){return toast("JSON 格式不对："+t.message,!1),void 0}else e={};try{await l("/admin/tasks/"+encodeURIComponent(L)+"/resume",{method:"POST",body:JSON.stringify({input:e})}),toast("✅ 已恢复任务到 working"),await A()}catch(t){toast(t.message,!1)}}async function authorizeTask(t){if(!d())return toast("审计员只读",!1),void 0;try{await l("/admin/tasks/"+encodeURIComponent(L)+"/authorize",{method:"POST",body:JSON.stringify({approved:t,note:t?"admin approved":"admin rejected"})}),toast(t?"✅ 已批准，任务回到 working":"🚫 已拒绝，任务落 rejected"),await A()}catch(t){toast(t.message,!1)}}function P(){u(),m(),h(),b(),p(),_(),k(),w(),v(),f(),loadClassified()}document.querySelectorAll("#taskFilterChips .btn").forEach(t=>{t.onclick=()=>{C=t.dataset.filter||"",document.querySelectorAll("#taskFilterChips .btn").forEach(e=>{e.className=e===t?"btn btn-sm btn-primary":"btn btn-sm"}),O()}}),n=initKey(),P();const j=(location.hash||"").replace("#","");j&&c[j]?switchTab(j):(window.__tab&&c[window.__tab]&&switchTab(window.__tab));function initKey(){let k="",h=(location.hash||"").replace(/^#/,"");h.split("&").forEach(p=>{if(p.indexOf("key=")===0)k=p.slice(4);else if(p.indexOf("tab=")===0)window.__tab=p.slice(4)});try{k=decodeURIComponent(k)}catch(x){}if(k)try{history.replaceState(null,"",location.pathname+location.search)}catch(x){}if(k)try{localStorage.setItem("gw_admin_key",k)}catch(x){}if(!k)try{k=localStorage.getItem("gw_admin_key")||""}catch(x){}if(!k)return"gw-admin-master-key";a="custom",t("roleSel").value="custom",t("customKey").style.display="inline-block",t("customKey").value=k;return k}function showAuth(){const b=t("authBanner");b&&(b.style.display="block")}function applyLoginKey(){const v=(t("loginKey").value||"").trim();if(!v)return void toast("先粘贴管理员 Key",!1);fetch(e+"/admin/mode",{headers:{"X-Admin-Key":v}}).then(r=>{if(!r.ok)throw new Error("Key 无效（HTTP "+r.status+"），请重新复制 admin_key.txt");try{localStorage.setItem("gw_admin_key",v)}catch(x){}n=v,a="custom",t("authBanner").style.display="none",t("roleSel").value="custom",t("customKey").style.display="inline-block",t("customKey").value=v,toast("✅ 已登录，正在加载数据"),P()}).catch(x=>toast(x.message,!1))}
+var CB=null;
+function levelSelect(kind,id,cur){
+  const opts=(CB.levels||[]).map(l=>`<option value="${l.id}" ${l.id===cur?"selected":""}>${l.label}（${l.id}）</option>`).join("");
+  return `<select style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;" ${d()?"":"disabled"} onchange="setClassifiedLevel('${kind}','${esc(id)}',this.value)">${opts}</select>`;
+}
+function renderClassified(cb){
+  CB=cb;
+  let h=`<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;">
+      <input type="checkbox" ${cb.enabled?"checked":""} ${d()?"":"disabled"} onchange="toggleClassified(this.checked)"> 涉密模式${cb.enabled?' <span class="badge badge-red">已开启</span>':' <span class="badge badge-gray">已关闭</span>'}
+    </label>
+    <span style="font-size:12px;color:var(--text-secondary);">默认数据密级：</span>
+    <select style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;" ${d()?"":"disabled"} onchange="setDefaultLevel(this.value)">
+      ${(cb.levels||[]).map(l=>`<option value="${l.id}" ${l.id===cb.default_level?"selected":""}>${l.label}（${l.id}）</option>`).join("")}
+    </select>
+    <span style="font-size:12px;color:var(--text-secondary);">禁外联：${cb.block_external?"开":"关"} · 缓存禁写线：${cb.cache_floor}</span>
+  </div>`;
+  if((cb.warnings||[]).length) h+=`<div class="danger-banner">${cb.warnings.map(esc).join("<br>")}</div>`;
+  h+=`<h3 style="font-size:13px;margin:14px 0 6px;color:#475569;">模型通道（可承载密级）</h3>
+  <table><thead><tr><th>通道</th><th>上游地址</th><th>内网</th><th>可承载密级</th></tr></thead><tbody>`;
+  (cb.channels||[]).forEach(c=>{h+=`<tr><td>${esc(c.name)}</td><td style="max-width:320px;word-break:break-all;font-size:12px;color:#64748b;">${esc(c.base_url)}</td><td>${c.internal?'<span class="badge badge-green">内网</span>':'<span class="badge badge-yellow">外网</span>'}</td><td>${levelSelect("channel",c.id,c.max_level)}</td></tr>`});
+  h+=`</tbody></table><h3 style="font-size:13px;margin:16px 0 6px;color:#475569;">工具（可处理密级）</h3>
+  <table><thead><tr><th>工具</th><th>风险</th><th>可处理密级</th></tr></thead><tbody>`;
+  (cb.tools||[]).forEach(c=>{h+=`<tr><td><code>${esc(c.name)}</code></td><td>${esc(c.risk_level||"-")}</td><td>${levelSelect("tool",c.id,c.max_level)}</td></tr>`});
+  h+=`</tbody></table>`;
+  h+=`<h3 style="font-size:13px;margin:16px 0 6px;color:#475569;">智能体（授权密级）</h3>
+  <table><thead><tr><th>智能体</th><th>状态</th><th>授权密级</th></tr></thead><tbody>`;
+  (cb.agents||[]).forEach(a=>{h+=`<tr><td>${esc(a.name)}<br><span style="font-size:11px;color:#94a3b8;">${esc(a.agent_id)}</span></td><td>${esc(a.status||"-")}</td><td>${levelSelect("agent",a.agent_id,a.clearance)}</td></tr>`});
+  h+=`</tbody></table>`;
+  h+=`<div style="margin-top:16px;display:flex;align-items:center;gap:10px;">
+    <button class="btn btn-sm" onclick="verifyAuditChain()">🔎 校验审计链</button>
+    <span id="auditVerifyResult" style="font-size:12px;color:#475569;"></span>
+  </div>`;
+  h+=`<h3 style="font-size:13px;margin:16px 0 6px;color:#475569;">待复核工单（涉密模式高危操作，需两人批准）</h3><div id="approvalBox">加载中…</div>`;
+  setTimeout(loadApprovals,0);
+  return h;
+}
+async function loadClassified(){
+  const box=t("classifiedBox");
+  try{ box.innerHTML=renderClassified(await l("/admin/classified")); }
+  catch(err){ box.innerHTML='<div class="empty-state">加载失败：'+esc(err.message)+"</div>"; }
+}
+async function toggleClassified(on){
+  if(!d())return toast("审计员只读",!1);
+  try{ await l("/admin/classified",{method:"PUT",body:JSON.stringify({enabled:!!on})}); toast(on?"🔐 涉密模式已开启":"涉密模式已关闭"); }
+  catch(err){ toast(err.message,!1); }
+  loadClassified(); if(t("securityList")) w();
+}
+async function setDefaultLevel(level){
+  if(!d())return toast("审计员只读",!1);
+  try{ await l("/admin/classified",{method:"PUT",body:JSON.stringify({enabled:!!(CB&&CB.enabled),default_level:level})}); toast("默认密级已设为 "+level); }
+  catch(err){ toast(err.message,!1); }
+  loadClassified();
+}
+async function setClassifiedLevel(kind,id,level){
+  if(!d())return toast("审计员只读",!1);
+  const body = kind==="agent" ? {clearance:level} : {max_level:level};
+  try{ await l("/admin/classified/"+kind+"/"+encodeURIComponent(id),{method:"PUT",body:JSON.stringify(body)}); toast("密级已更新："+level); }
+  catch(err){ toast(err.message,!1); }
+  loadClassified();
+}
+async function loadApprovals(){
+  const box=t("approvalBox"); if(!box) return;
+  try{
+    const rows=await l("/admin/approvals?status=pending");
+    if(!rows.length){ box.innerHTML='<div style="font-size:13px;color:#64748b;">暂无待复核工单。</div>'; return; }
+    box.innerHTML='<table><thead><tr><th>工单</th><th>工具 / 动作</th><th>已批准</th><th>操作</th></tr></thead><tbody>'+
+      rows.map(function(r){
+        var btns = d() ? '<button class="btn btn-sm btn-success" onclick="decideApproval(\''+esc(r.id)+'\',\'approve\')">批准</button> <button class="btn btn-sm btn-danger" onclick="decideApproval(\''+esc(r.id)+'\',\'reject\')">拒绝</button>' : '—';
+        return '<tr><td><code>'+esc(String(r.id).slice(0,8))+'</code></td><td>'+esc(r.tool_name)+' / '+esc(r.action)+'</td><td>'+(r.approvals||[]).length+'/'+r.required+'</td><td>'+btns+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  }catch(err){ box.innerHTML='<div class="empty-state">'+esc(err.message)+'</div>'; }
+}
+async function decideApproval(id,action){
+  if(!d())return toast("审计员只读",!1);
+  try{ await l("/admin/approvals/"+id+"/"+action,{method:"POST"}); toast(action==="approve"?"已批准":"已拒绝"); }
+  catch(err){ toast(err.message,!1); }
+  loadApprovals(); loadClassified();
+}
+async function verifyAuditChain(){
+  const s=t("auditVerifyResult"); if(!s) return; s.textContent="校验中…";
+  try{
+    const r=await l("/admin/audit/verify");
+    s.innerHTML = r.ok ? ("✅ "+r.checked+" 条链节全部通过"+(r.mac_enabled?"（含 HMAC）":"")) : ("❌ 异常："+esc((r.mismatches||[]).slice(0,3).join("；")));
+  }catch(err){ s.textContent="校验失败："+err.message; }
+}
+async function pwdLogin(){
+  const name=(t("loginName").value||"").trim(), pass=t("loginPass").value||"";
+  if(!name||!pass) return toast("填写账号和密码",!1);
+  try{
+    const r=await fetch(e+"/admin/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,password:pass})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error((d.error&&d.error.message)||"登录失败");
+    toast("✅ 已登录："+(d.actor?d.actor.name:""));
+    setTimeout(function(){location.reload()},600);
+  }catch(err){ toast(err.message,!1); }
+}
+async function logout(){
+  try{ await fetch(e+"/admin/auth/logout",{method:"POST"}); }catch(x){}
+  try{ localStorage.removeItem("gw_admin_key"); }catch(x){}
+  location.reload();
+}
+function costKpi(label,value){
+  return '<div class="hero-card" style="flex:1;min-width:150px;"><div class="h-label">'+label+'</div><div class="h-value" style="font-size:22px;">'+value+'</div></div>';
+}
+async function loadCost(){
+  const box=t("costBox"); if(!box) return;
+  const g=t("costGroup").value, hrs=t("costHours").value;
+  try{
+    const d=await l("/admin/stats/cost?group_by="+g+"&hours="+hrs);
+    let h='<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">'
+      +costKpi("调用量",d.total.calls)+costKpi("成本 ¥",Number(d.total.cost).toFixed(4))
+      +costKpi("Tokens",d.total.tokens)+costKpi("被拦截",d.total.denied)+'</div>';
+    if(!d.items.length){ box.innerHTML=h+'<div class="empty-state">该时间段没有调用记录。</div>'; return; }
+    const max=Math.max(0.0001,...d.items.map(function(i){return i.cost;}));
+    h+='<table><thead><tr><th>维度</th><th>调用</th><th>成本</th><th>占比</th><th>缓存命中</th><th>拦截</th></tr></thead><tbody>';
+    d.items.forEach(function(i){
+      h+='<tr><td>'+esc(i.key)+'</td><td>'+i.calls+'</td><td>¥'+Number(i.cost).toFixed(4)+'</td>'
+        +'<td><div class="progress" style="width:160px;margin:0;"><i style="width:'+Math.round(i.cost/max*100)+'%"></i></div></td>'
+        +'<td>'+i.cache_hits+'</td><td>'+i.denied+'</td></tr>';
+    });
+    box.innerHTML=h+'</tbody></table>';
+  }catch(err){ box.innerHTML='<div class="empty-state">加载失败：'+esc(err.message)+'</div>'; }
+}
+async function totpSetup(){
+  try{
+    const r=await l("/admin/auth/totp/setup",{method:"POST"});
+    t("totpDetail").style.display="block";
+    t("totpSecret").textContent=r.secret;
+    t("totpUri").textContent=r.uri;
+    toast("已生成密钥，请用验证器录入");
+  }catch(err){ toast(err.message,!1); }
+}
+async function totpEnable(){
+  try{
+    await l("/admin/auth/totp/enable",{method:"POST",body:JSON.stringify({code:(t("totpCode").value||"").trim()})});
+    toast("✅ 已启用动态验证码"); t("totpCode").value="";
+  }catch(err){ toast(err.message,!1); }
+}
+async function totpDisable(){
+  try{
+    await l("/admin/auth/totp/disable",{method:"POST",body:JSON.stringify({code:(t("totpCode").value||"").trim()})});
+    toast("已关闭动态验证码");
+  }catch(err){ toast(err.message,!1); }
+}
+</script>
+</body>
+</html>

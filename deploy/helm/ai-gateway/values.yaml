@@ -1,0 +1,130 @@
+# 默认值：面向"专业模式"（PostgreSQL + Redis + 多副本）
+# 便携模式（单副本 + SQLite）见 values-portable.yaml
+
+replicaCount: 2
+
+image:
+  repository: ai-gateway
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# 数据库：专业模式用外部 PostgreSQL；便携模式写 sqlite:////
+database:
+  mode: postgres            # postgres | sqlite
+  url: ""                   # 留空则用内置拼接：postgresql+psycopg://user:pass@host:5432/db
+  host: postgres
+  port: 5432
+  name: gateway
+  user: postgres
+  existingSecret: ""        # 含 password 键的 Secret 名
+  password: "change-me"     # 演示默认值；生产请用 existingSecret
+  sqlitePath: /app/data/gateway.db
+
+redis:
+  enabled: true
+  url: "redis://redis:6379/0"
+  existingSecret: ""
+  secretKey: url
+
+# 管理员与审计密钥（生产必须用 existingSecret 或 --set 传入）
+gateway:
+  adminKey: ""              # 留空则自动生成随机值并写入 Secret
+  auditorKey: ""
+  auditMacKey: ""
+  classifiedMode: false
+  classifiedDefaultLevel: internal
+  classifiedBlockExternal: true
+  logLevel: INFO
+
+extraEnv: []
+  # - name: GATEWAY_MASTER_KEY
+  #   valueFrom:
+  #     secretKeyRef:
+  #       name: my-secret
+  #       key: master-key
+
+waitForDependencies:
+  enabled: true
+
+persistence:
+  enabled: false            # 仅 database.mode=sqlite 时使用
+  size: 5Gi
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 15
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: gateway.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

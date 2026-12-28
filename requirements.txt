@@ -1,0 +1,18 @@
+# Runtime dependencies (Python 3.10-3.13).
+# Keep this file pinned for reproducible installs.
+fastapi==0.162.5
+starlette==1.7.0
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+SQLAlchemy==2.0.36
+httpx==0.28.1
+redis==5.2.1
+python-multipart==0.0.32
+python-dotenv==1.2.5
+# AES-GCM token storage and license signature verification.
+cryptography==50.0.2
+# Optional PostgreSQL deployments; SQLite works without a server.
+psycopg[binary]==3.3.9
+# Hardened XML parsing for public RSS feeds.
+defusedxml==0.7.1

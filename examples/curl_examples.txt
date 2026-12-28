@@ -1,0 +1,34 @@
+# curl 接入示例（Windows CMD / macOS / Linux 通用）
+# 把 <你的智能体Key> 换成管理后台生成的 Key
+
+# 1. 对话（model=auto 自动调度，temperature=0 会启用语义缓存）
+curl -X POST http://127.0.0.1:8046/v1/chat/completions ^
+  -H "Content-Type: application/json" ^
+  -H "X-API-Key: <你的智能体Key>" ^
+  -d "{\"model\":\"auto\",\"scenario\":\"realtime\",\"temperature\":0,\"messages\":[{\"role\":\"user\",\"content\":\"帮我推荐一款千元以内的跑鞋\"}]}"
+
+# 2. 流式对话（stream=true）
+curl -N -X POST http://127.0.0.1:8046/v1/chat/completions ^
+  -H "Content-Type: application/json" ^
+  -H "X-API-Key: <你的智能体Key>" ^
+  -d "{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"用三句话介绍你的网关\"}],\"stream\":true}"
+
+# 3. 工具调用（低风险动作直接放行）
+curl -X POST http://127.0.0.1:8046/v1/tools/call ^
+  -H "Content-Type: application/json" ^
+  -H "X-API-Key: <你的智能体Key>" ^
+  -d "{\"tool\":\"query_stock\",\"action\":\"query\",\"params\":{\"code\":\"000001\"}}"
+
+# 4. 金额超限 -> 返回 confirm_token，人工核对后携带令牌放行
+curl -X POST http://127.0.0.1:8046/v1/tools/confirm ^
+  -H "Content-Type: application/json" ^
+  -H "X-API-Key: <你的智能体Key>" ^
+  -d "{\"tool\":\"create_order\",\"action\":\"create\",\"params\":{\"sku\":\"S1\",\"quantity\":2,\"amount\":2000},\"confirm_token\":\"<上一步返回的令牌>\"}"
+
+# 5. 健康检查 / 指标
+curl http://127.0.0.1:8046/health
+curl http://127.0.0.1:8046/metrics/prometheus
+
+# 6. 导出审计 / 账单 CSV（Excel 可直接打开；把 <管理员Key> 换成 admin_key.txt 里的值）
+curl -o audit.csv -H "X-Admin-Key: <管理员Key>" http://127.0.0.1:8046/admin/audit/export.csv
+curl -o billing.csv -H "X-Admin-Key: <管理员Key>" http://127.0.0.1:8046/admin/billing/export.csv

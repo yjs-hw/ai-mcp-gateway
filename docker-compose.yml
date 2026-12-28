@@ -1,0 +1,30 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+
+  gateway:
+    build: .
+    restart: unless-stopped
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=sqlite:///./data/gateway.db
+      # 首次启动自动生成管理员 Key 与主密钥，并持久化到 gw-data 卷；
+      # 不要在此写死默认管理员 Key。查看：docker compose exec gateway cat data/admin_key.txt
+      - ADMIN_KEY_FILE=/app/data/admin_key.txt
+      - GATEWAY_MASTER_KEY_FILE=/app/data/master_key.txt
+    volumes:
+      - gw-data:/app/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+
+volumes:
+  redis-data:
+  gw-data:

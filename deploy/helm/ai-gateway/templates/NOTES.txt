@@ -1,0 +1,17 @@
+部署完成：{{ include "ai-gateway.fullname" . }}
+
+集群内地址：
+  http://{{ include "ai-gateway.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+
+管理员 Key（Secret：{{ include "ai-gateway.secretName" . }}，键：admin-key）：
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "ai-gateway.secretName" . }} -o jsonpath='{.data.admin-key}' | base64 -d
+
+首次使用：
+  1) 端口转发：kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-gateway.fullname" . }} 8000:{{ .Values.service.port }}
+  2) 浏览器打开 http://127.0.0.1:8000/admin-ui/
+  3) 用上面的管理员 Key 登录
+
+数据库：{{ if eq .Values.database.mode "sqlite" }}SQLite（需要 persistence.enabled=true）{{ else }}PostgreSQL {{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.name }}{{ end }}
+副本数：{{ if .Values.autoscaling.enabled }}HPA {{ .Values.autoscaling.minReplicas }}-{{ .Values.autoscaling.maxReplicas }}{{ else }}{{ .Values.replicaCount }}{{ end }}
+
+注意：多副本必须使用 PostgreSQL + Redis，否则会话/密钥/限流在不同 Pod 间不一致。

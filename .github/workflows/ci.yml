@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Run test suite (offline; temp DB + local mocks)
+        run: python -m pytest -q
+
+  quality:
+    name: lint, security, coverage, smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Ruff bug-prone checks
+        run: python -m ruff check gateway tests scripts
+      - name: Bandit (medium and high severity)
+        run: python -m bandit -c pyproject.toml -q -r gateway -ll
+      - name: Dependency vulnerability audit
+        run: python -m pip_audit -r requirements.txt --progress-spinner off
+      - name: Release hygiene gate
+        run: python scripts/check_release.py
+      - name: Smoke check (isolated gateway subprocess)
+        run: python scripts/smoke_check.py
+      - name: Tests with coverage baseline
+        run: python -m pytest -q --cov=gateway --cov-report=term-missing --cov-report=xml

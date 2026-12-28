@@ -1,0 +1,48 @@
+name: 缺陷报告
+description: 报告可复现的 bug（请不要提交安全漏洞或真实密钥）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **安全漏洞请不要用此表单**，请按 `SECURITY.md` 私下报告。
+        提交前请移除真实 API Key、管理员 Key、租户数据、数据库与完整未脱敏日志。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 发生了什么？期望结果是什么？
+      placeholder: 例如：开启某模式后，某个接口返回 500……
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 请提供最小可复现步骤（命令、请求、配置）。
+      placeholder: |
+        1. 启动方式：...
+        2. 配置：...
+        3. 请求：...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      description: 操作系统、Python 版本、部署方式、相关依赖版本。
+      placeholder: Windows 11 / Python 3.12 / Docker Compose / 0.1.0-alpha
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 已脱敏的日志
+      description: 只粘贴必要的日志片段，并先移除密钥、个人身份信息、客户数据。
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: 补充信息
+      description: 其他相关上下文或已尝试的排查。

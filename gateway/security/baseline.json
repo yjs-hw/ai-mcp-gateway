@@ -1,0 +1,16 @@
+{
+  "gateway/main.py": "708ac7a184dd3fb6dc08b2e3b85764f85c1126da3e247c6933084d6e32961bc4",
+  "gateway/pipeline.py": "bb461e41e9552a6263a31f4d6aeceabe9515285702b640dd2cfdfaa7e4181046",
+  "gateway/agent_loop.py": "ebed931695b436c6ad12d29902116681947ed892706a2b015c3578781cd48040",
+  "gateway/profiles.py": "d53e5c4edd2ef781c63970b031ba19d330150f8fa755caed17b7dc98c6a6c003",
+  "gateway/mcp/recommend.py": "b98ef9ae865cffbe8ba46248b62d77893c3a8dc9ad8f0d223e8cc44d0269549a",
+  "gateway/security/auth.py": "967c6ef971ba9be75ea85d3e64e405a31ca028a02902f35f395bd0b51a06a5e3",
+  "gateway/security/crypto.py": "5dbf6a93767a064049a9173cd6c89e8010919c73005d16fbb9f59527b5ced019",
+  "gateway/security/policy_engine.py": "8d96a97e15aa470289c8f342a78b182eed7a090bd8f7bf7cbaadc28453b6f9ee",
+  "gateway/security/signature.py": "2780069b5e583a9e9094339d0758e8bc35b7f13a8e5ec7a79b44377b98d4b6f0",
+  "gateway/security/ssrf.py": "f3de6163344e98cc02152be7e4c9c2ed41073f0a079bc4a3ad93056da76e1e07",
+  "gateway/security/machine_id.py": "93abd59efaea3d34bb5fb442dcd6ab4e89cff9040d378caaa9c46d5d74de27dc",
+  "gateway/security/license.py": "08976438f2124b6646e67e4e15e4a245e798fc10fc4fd38d3cd53f3a03d71feb",
+  "gateway/security/integrity.py": "08e82adce10e4db27d5c4065cd9e16bbaff5e245ef24d8a4bdb747722a8f29ae",
+  "gateway/scheduler/scheduler.py": "ffa8262c404d7bc988e107b12e583cf3ff457c2bd2b6a7d86c769b8b49655d7a"
+}

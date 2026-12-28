@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Gateway · 协议兼容</title>
+<style>
+  :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#60a5fa; --ok:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.7; }
+  header { padding:22px 28px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; }
+  header .brand { font-weight:700; font-size:18px; }
+  header .sub { color:var(--muted); font-size:13px; }
+  header .spacer { flex:1; }
+  header a { color:var(--accent); text-decoration:none; font-size:13px; }
+  main { max-width:980px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:24px; margin-bottom:6px; }
+  h1 span { color:var(--accent); }
+  .lead { color:var(--muted); font-size:14px; margin-bottom:24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .card h2 { font-size:15px; margin-bottom:6px; }
+  .card p { color:var(--muted); font-size:13px; margin-bottom:10px; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+  code { color:#93c5fd; background:#0b1220; padding:2px 6px; border-radius:5px; font-size:12px; }
+  pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-size:12px; color:#cbd5e1; }
+  .tag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:#1e3a8a55; border:1px solid #1e40af; color:#93c5fd; margin-right:6px; }
+  .tag.ok { background:#064e3b55; border-color:#065f46; color:var(--ok); }
+  h3 { font-size:16px; margin:28px 0 10px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  footer { color:#475569; font-size:12px; text-align:center; margin-top:32px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">AI Gateway</div>
+    <div class="sub">v1.1 市场兼容层 · 协议接入说明</div>
+  </div>
+  <div class="spacer"></div>
+  <a href="/admin-ui/">← 返回管理后台</a>
+</header>
+
+<main>
+  <h1>一套治理，<span>三种协议</span></h1>
+  <p class="lead">同一把租户 Key、同一套鉴权/限流/预算/审计，可被 OpenAI SDK、OpenAI Agents SDK、Anthropic SDK 与 Claude Code 直接调用。</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>OpenAI Chat</h2>
+      <p><span class="tag ok">稳定</span><code>POST /v1/chat/completions</code></p>
+      <p>现有业务默认入口，支持 SSE 流式与多模态。</p>
+    </div>
+    <div class="card">
+      <h2>OpenAI Responses</h2>
+      <p><span class="tag ok">v1.1 新增</span><code>POST /v1/responses</code></p>
+      <p>Agents SDK / 新版 OpenAI SDK；支持 <code>previous_response_id</code> 会话状态与函数调用。</p>
+    </div>
+    <div class="card">
+      <h2>Anthropic Messages</h2>
+      <p><span class="tag ok">v1.1 新增</span><code>POST /v1/messages</code></p>
+      <p>Claude Code / Anthropic SDK；支持 <code>tool_use</code> 与 Anthropic SSE 事件族。</p>
+    </div>
+  </div>
+
+  <h3>OpenAI SDK</h3>
+  <pre>from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8046/v1", api_key="&lt;租户 Key&gt;")
+resp = client.responses.create(model="auto", input="用三句话解释 MCP")
+print(resp.output_text)</pre>
+
+  <h3>Anthropic SDK / Claude Code</h3>
+  <pre>from anthropic import Anthropic
+client = Anthropic(base_url="http://127.0.0.1:8046", api_key="&lt;租户 Key&gt;")
+client.messages.create(model="gpt-4o-mini", max_tokens=256,
+                       messages=[{"role": "user", "content": "你好"}])</pre>
+  <p class="lead">Claude Code：把 <code>ANTHROPIC_BASE_URL</code> 指向网关，<code>ANTHROPIC_AUTH_TOKEN</code> 填租户 Key。</p>
+
+  <h3>能力矩阵</h3>
+  <table>
+    <thead><tr><th>能力</th><th>Chat</th><th>Responses</th><th>Messages</th></tr></thead>
+    <tbody>
+      <tr><td>非流式</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>SSE 流式</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>工具调用往返</td><td>透传</td><td>✅</td><td>✅</td></tr>
+      <tr><td>服务端多轮状态</td><td>客户端维护</td><td>✅ previous_response_id</td><td>客户端维护</td></tr>
+      <tr><td>流式用量计费/审计</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>配额/注入检测/脱敏</td><td>✅</td><td>✅</td><td>✅</td></tr>
+    </tbody>
+  </table>
+
+  <h3>响应头（排障与对账）</h3>
+  <pre>X-Request-Id: 3f2a...
+X-Gateway-Provider: deepseek
+X-Gateway-Model: deepseek-chat
+X-Gateway-Cache: hit | miss | bypass
+X-Gateway-Cost: 0.000420
+X-Gateway-Quota-Remaining: 999580
+X-Gateway-Protocol: messages | responses | chat
+traceparent: 00-&lt;trace-id&gt;-&lt;span-id&gt;-01</pre>
+
+  <h3>能力发现</h3>
+  <p class="lead">管理员可调用 <code>GET /admin/compat</code> 获取机器可读的协议矩阵；<code>GET /admin/otel/spans</code> 查看最近 OTel GenAI span。</p>
+
+  <footer>详见 docs/market_upgrade.md · 同一网关，企业版 / 用户版 / 协议接入</footer>
+</main>
+</body>
+</html>
