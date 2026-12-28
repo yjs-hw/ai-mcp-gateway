@@ -18,7 +18,8 @@
 | 离线冒烟 | `python scripts/smoke_check.py` | **通过**：health、版本、静态页、五步就绪、个人空间、工具与 `/v1/models` |
 | 发布门禁 | `python scripts/check_release.py` | **通过**：207 个受跟踪文件；索引/当前分支历史无禁止路径；文本文件均为 UTF-8 |
 | 干净克隆验证 | 从 `main` 单分支克隆后重跑上述测试、冒烟、Ruff、Bandit、pip-audit、发布门禁 | **全部通过**；克隆中不存在密钥、数据库、论文与私有签发工具 |
-| Python 3.10 / 3.11 | 未在本地机器直接执行 | CI 矩阵已配置；本地不具备这两个解释器，首次推送后以 Actions 结果为准 |
+| Python 3.10–3.13 | GitHub Actions 矩阵（Linux） | **全部通过**：3.10、3.11、3.12、3.13 各 200 passed；本地 Windows 直接验证了 3.12/3.13 |
+| GitHub Actions CI | run `52237395129`（提交 `3e58d95`） | **5 个 job 全部 success**：`lint, security, coverage, smoke` + 4 个 Python 版本测试。首轮 Python 3.10 失败系 `coverage==7.18.1` 要求 Python ≥3.11，已回退到兼容的 `coverage==7.16.2` 后复跑通过 |
 
 ## 本次发现并修复的问题
 
@@ -36,6 +37,6 @@
 - 真实模型供应商、真实 MCP 服务、真实用户数据与生产流量均未在本仓库验证；所有通过结论来自临时 SQLite、本地 mock 与构造夹具。
 - 未执行 Docker 镜像实际构建（本机无 Docker），`.dockerignore` 仅做静态校验与代码评审；Helm Chart 未在本机集群安装演练。
 - Mypy 配置已写入 `pyproject.toml`，但尚未纳入依赖和 CI 阻断项。
-- GitHub Actions 工作流已提交，但本环境没有 GitHub 远端与认证，尚未在 GitHub 上真正运行；首次推送后需要确认 4 个 Python 版本矩阵与冒烟结果。
+- GitHub Actions 已在公开仓库实际运行（含冒烟与安全门禁）；本地不具备 Python 3.10/3.11 解释器，这两个版本仅在 Linux CI 中验证。
 - 低危 Bandit 告警（77 条）未逐条消除，主要为异常吞并、随机数、subprocess 使用与 try/except/pass 等；后续可按风险逐项收紧。
 - 审计日志保留期自动清理与 Agent 数据自动删除仍未实现；当前仅提供真实隐私摘要与缓存清理。
