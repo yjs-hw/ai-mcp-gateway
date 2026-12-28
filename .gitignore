@@ -23,6 +23,7 @@ _dist_stage/
 .coverage.*
 htmlcov/
 coverage.xml
+coverage.json
 junit*.xml
 
 # Local configuration and secrets (never commit real keys)

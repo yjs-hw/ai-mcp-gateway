@@ -117,7 +117,9 @@ class ToolRegistry(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     server: Mapped[str] = mapped_column(String(128), default="local")  # 所属 MCP Server
-    description: Mapped[str] = mapped_column(String(255), default="")
+    # 官方 MCP 工具描述可能超过 255 字符（fetch 约 307、filesystem read_text_file 约 736），
+    # 必须完整保存原文才能既展示完整工具说明又让 def_hash 基线稳定。
+    description: Mapped[str] = mapped_column(Text, default="")
     input_schema: Mapped[str] = mapped_column(Text, default="{}")  # JSON：参数 Schema
     risk_level: Mapped[str] = mapped_column(String(8), default="low")  # low/medium/high
     cost_per_call: Mapped[float] = mapped_column(Float, default=0.0)  # 元/次
@@ -406,8 +408,15 @@ class McpServer(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(64), unique=True)
-    url: Mapped[str] = mapped_column(String(255))
+    # http=远程 Streamable HTTP MCP；stdio=本机子进程（command/args/env/cwd）
+    transport: Mapped[str] = mapped_column(String(16), default="http")
+    url: Mapped[str] = mapped_column(String(255), default="")
     auth_token: Mapped[str] = mapped_column(String(512), default="")
+    command: Mapped[str] = mapped_column(String(512), default="")
+    args_json: Mapped[str] = mapped_column(Text, default="[]")
+    # env 可能包含第三方服务密钥：非空时以 encrypt_token 密文落库
+    env_json: Mapped[str] = mapped_column(Text, default="")
+    cwd: Mapped[str] = mapped_column(String(512), default="")
     prefix: Mapped[str] = mapped_column(String(32), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     tools_json: Mapped[str] = mapped_column(Text, default="[]")

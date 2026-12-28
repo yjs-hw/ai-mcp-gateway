@@ -71,8 +71,14 @@ def main() -> int:
                         _error(req_id, -32000, f"无法连接网关 MCP：{exc}")
                     print(f"[mcp-bridge] 连接失败：{exc}", file=sys.stderr)
                     continue
-                if resp.status_code == 202 or not resp.content:
+                if resp.status_code == 202:
                     # 通知类消息：MCP 规范不返回内容
+                    continue
+                if not resp.content:
+                    # 带 id 的请求收到空响应时必须回 JSON-RPC error，否则客户端会一直等；
+                    # 通知（无 id）则按规范静默跳过。
+                    if req_id is not None:
+                        _error(req_id, -32603, f"网关返回空响应（HTTP {resp.status_code}）")
                     continue
                 ctype = resp.headers.get("content-type", "").lower()
                 payloads = []

@@ -23,10 +23,14 @@ _STRUCTURE_HINT = re.compile(
 )
 # 技术类任务特征：API/协议/算法/脚本/配置等，简单日常指令不含此类词
 _TECH_HINT = re.compile(
-    r"api|接口|实现|方案|协议|算法|原理|伪代码|脚本|中间件|压测|模板|数据库|"
+    # 短英文词用字母边界，避免 good morning / capital 之类普通词被误判为技术任务；
+    # 中文紧邻英文（如“这个API问题”）仍然可以命中。
+    r"(?<![A-Za-z])api(?![A-Za-z])|接口|实现|方案|协议|算法|原理|伪代码|脚本|中间件|压测|模板|数据库|"
     r"er\s*图|时序图|流程图|完整|详细|解析|改写|统计|正则|消息队列|状态机|"
-    r"bash|awk|nginx|dockerfile|makefile|websocket|raft|base64|jwt|k8s|flask|"
-    r"vue|pandas|matplotlib|python|单元测试|redis|docker|go|分析|复杂度|"
+    r"bash|(?<![A-Za-z])awk(?![A-Za-z])|nginx|dockerfile|makefile|websocket|"
+    r"(?<![A-Za-z])raft(?![A-Za-z])|base64|jwt|k8s|flask|"
+    r"vue|pandas|matplotlib|python|单元测试|redis|docker|"
+    r"(?<![A-Za-z])go(?![A-Za-z])|分析|复杂度|"
     r"sql|ddl|建表|索引|外键|并发|死锁|负载均衡|限流|鉴权|爬虫|重构|深度",
     re.IGNORECASE,
 )

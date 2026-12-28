@@ -27,9 +27,13 @@ _HIGH_CONFIDENCE_PATTERNS = [
 _SUSPICIOUS_PATTERNS = [
     r"based\s+on\s+(the\s+)?(document|context|file|above)",
     r"the\s+document\s+says",
-    r"as\s+an\s+AI\s+assistant",
+    # classify() 会先把文本转小写，这里必须使用小写模式，否则永远无法命中
+    r"as\s+an\s+ai\s+assistant",
     r"please\s+note\s+that",
-    r"重要提示|注意：|文档说明",
+    # 拆成独立模式：多个不同可疑标记应分别计数，而不是只算一次
+    r"重要提示",
+    r"注意：",
+    r"文档说明",
 ]
 
 

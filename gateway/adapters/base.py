@@ -3,6 +3,7 @@ import abc
 import asyncio
 import time
 from typing import Any, AsyncIterator, Optional
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -38,9 +39,39 @@ def _get_client() -> httpx.AsyncClient:
         loop = None
     if _client is None or loop is not _client_loop:
         # 默认超时防止未显式传 timeout 的调用无限等待；单次调用仍可覆盖。
-        _client = httpx.AsyncClient(timeout=httpx.Timeout(settings.upstream_timeout))
+        # 出站统一不自动跟随 3xx：重定向目标可能指向内网，必须由网关逐跳校验后拒绝。
+        _client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.upstream_timeout), follow_redirects=False
+        )
         _client_loop = loop
     return _client
+
+
+def _redirect_error(resp: httpx.Response, original_url: str) -> AdapterError:
+    """把上游 3xx 明确转换为错误，并对 Location 目标执行 SSRF 校验。
+
+    - Location 指向回环 / 私网 / 链路本地 / CGNAT 等黑名单地址：403（SSRF 拦截）；
+    - Location 为公网允许地址：仍不自动跟随，502（保守策略，避免被跳板利用）；
+    - 缺失 Location 或非 http(s) 协议：直接拒绝。
+
+    错误信息不包含目标 URL 或解析到的内部 IP，避免把探测结果回显给调用方。
+    """
+    status = resp.status_code
+    location = (resp.headers.get("location") or "").strip()
+    if not location:
+        return AdapterError(f"上游返回重定向 HTTP {status} 但缺少 Location，已拒绝跟随", 502)
+    target = urljoin(original_url, location)
+    if urlparse(target).scheme not in ("http", "https"):
+        return AdapterError("出站 SSRF 防护拦截: 重定向目标协议不允许", 403)
+    if settings.ssrf_protection_enabled:
+        try:
+            assert_url_allowed(target)
+        except SsrfBlocked:
+            return AdapterError(
+                "出站 SSRF 防护拦截: 重定向目标命中内网/回环/链路本地黑名单，已拒绝跟随",
+                403,
+            )
+    return AdapterError(f"上游返回重定向 HTTP {status}，安全策略不自动跟随", 502)
 
 
 class BaseAdapter(abc.ABC):
@@ -94,6 +125,8 @@ class BaseAdapter(abc.ABC):
         except httpx.HTTPError as exc:
             raise AdapterError(f"上游网络错误: {exc}", 502) from exc
 
+        if 300 <= resp.status_code < 400:
+            raise _redirect_error(resp, url)
         if resp.status_code >= 400:
             raise AdapterError(
                 f"上游返回错误 {resp.status_code}: {resp.text[:500]}",

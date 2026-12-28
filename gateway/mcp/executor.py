@@ -50,13 +50,21 @@ class ToolExecutor:
         handler = self._handlers.get(name)
         if handler is not None:
             return await handler(params)
-        # 外部 MCP 工具：按路由转发（工具级策略已在调用前判定）
-        from gateway.mcp.client import call_remote, route_of
+        # 外部 MCP 工具：按路由与 transport 转发（工具级策略已在调用前判定）
+        from gateway.mcp.client import call_remote, call_stdio, route_of
 
         route = route_of(name)
         if route is not None:
-            url, token, remote_name, _sid = route
-            return await call_remote(url, token, remote_name, params)
+            if route.transport == "stdio":
+                return await call_stdio(
+                    route.command,
+                    args=list(route.args),
+                    env=dict(route.env),
+                    cwd=route.cwd or None,
+                    name=route.remote_name,
+                    arguments=params,
+                )
+            return await call_remote(route.url, route.token, route.remote_name, params)
         return {"error": f"工具执行器未实现：{name}"}
 
     # ---------------- 旧库兼容的演示桩（默认隐藏） ----------------
@@ -139,10 +147,13 @@ class ToolExecutor:
         limit = int(params.get("limit", 20) or 20)
         results: list[dict] = []
         sources_ok: list[str] = []
-        async with httpx.AsyncClient(timeout=8, follow_redirects=True) as client:
+        # 固定白名单源且不跟随重定向：RSS 源若被劫持返回 302，也不能把网关带向内网
+        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
             for name, url in _NEWS_FEEDS:  # 固定白名单源，防 SSRF
                 try:
                     resp = await client.get(url)
+                    if 300 <= resp.status_code < 400:
+                        continue
                     resp.raise_for_status()
                     root = SafeET.fromstring(resp.text)
                 except Exception:  # 单源失败不影响整体（容错）

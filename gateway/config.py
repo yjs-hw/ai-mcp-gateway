@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # ---- MCP 工具治理 ----
     tool_governance_enabled: bool = True
     tool_confirm_ttl: int = 300  # 人工确认 token 有效期（秒）
+    # 外部 stdio MCP Server 握手/调用总超时（秒）；npx/uvx 首次拉包可能较慢
+    mcp_stdio_timeout: float = 60.0
     # ---- v1.4 个人 MCP Harness：真实本地工具工作区 ----
     personal_workspace_dir: str = "workspace"       # 相对工程根目录；可设为绝对路径
     personal_workspace_max_chars: int = 40000       # 单次读取/返回的最大字符数

@@ -208,8 +208,13 @@ async def authorize(
     if not ok:
         return DENY, reason, None
 
-    # v1.5：无金额参数的写/发送类工具可通过 require_confirmation 强制人工确认
-    if getattr(policy, "require_confirmation", False) and action not in READONLY_ACTIONS:
+    # v1.5：无金额参数的写/发送类工具可通过 require_confirmation 强制人工确认。
+    # v1.6：外部 MCP 工具默认 action=query（只读动作名），但若工具被标注为
+    # 高风险（未声明 readOnlyHint / destructiveHint=true），仍需人工确认，
+    # 不能因为调用方传了默认的 query 就直接放行。
+    if getattr(policy, "require_confirmation", False) and (
+        action not in READONLY_ACTIONS or (tool.risk_level or "").lower() == "high"
+    ):
         token = f"cf-{tool.id}-{hash(str(params)) & 0xFFFFFF:x}"
         await kv_store.set(
             f"toolconfirm:{token}",

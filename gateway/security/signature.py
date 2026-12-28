@@ -6,6 +6,7 @@
 """
 import hashlib
 import hmac
+import math
 import time
 
 from gateway.errors import GatewayError
@@ -39,7 +40,8 @@ async def verify_request(
         ts = float(timestamp)
     except (TypeError, ValueError):
         raise GatewayError("时间戳格式非法", 401, "bad_timestamp") from None
-    if abs(time.time() - ts) > MAX_SKEW_SECONDS:
+    # nan / inf 不会触发 > 比较（nan 比较恒为 False），必须显式拒绝
+    if not math.isfinite(ts) or abs(time.time() - ts) > MAX_SKEW_SECONDS:
         raise GatewayError("请求时间戳过期或非法", 401, "timestamp_expired")
 
     # 2. nonce 防重放

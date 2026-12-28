@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -1180,7 +1180,12 @@ def selfcheck(db: Session = Depends(get_db)):
     reachable = 0
     for c in real[:3]:
         try:
-            _httpx.get(c.base_url, timeout=3)
+            # 与真实调用同一套出站校验：自检不能成为探测内网的旁路
+            if settings.ssrf_protection_enabled:
+                from gateway.security.ssrf import assert_url_allowed
+
+                assert_url_allowed(c.base_url)
+            _httpx.get(c.base_url, timeout=3, follow_redirects=False)
             reachable += 1
         except Exception:
             pass
@@ -1197,10 +1202,23 @@ def selfcheck(db: Session = Depends(get_db)):
 # ----------------------------------------------------------------------
 class McpServerIn(BaseModel):
     name: str
-    url: str
+    transport: str = "http"  # http / stdio
+    url: str = ""
     auth_token: str = ""
     prefix: str = ""
     enabled: bool = True
+    command: str = ""
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)  # 可能含密钥，加密落库且不回显
+    cwd: str = ""
+
+
+def _mcp_args_of(srv: McpServer) -> list:
+    try:
+        args = json.loads(srv.args_json or "[]")
+    except Exception:  # noqa: BLE001
+        return []
+    return args if isinstance(args, list) else []
 
 
 @admin_router.get("/mcp_servers", dependencies=[Depends(require_admin)])
@@ -1209,6 +1227,11 @@ def list_mcp_servers(db: Session = Depends(get_db)):
         {
             "id": s.id, "name": s.name, "url": s.url, "prefix": s.prefix,
             "enabled": s.enabled,
+            "transport": s.transport or "http",
+            "command": s.command or "",
+            "args": _mcp_args_of(s),
+            "cwd": s.cwd or "",
+            "has_env": bool(s.env_json),
             "tools": len(json.loads(s.tools_json or "[]")),
             "last_sync_at": s.last_sync_at.isoformat() if s.last_sync_at else None,
         }
@@ -1220,21 +1243,72 @@ def list_mcp_servers(db: Session = Depends(get_db)):
 async def create_mcp_server(body: McpServerIn, db: Session = Depends(get_db)):
     from gateway.mcp.client import sync_server
 
-    if not body.url.startswith(("http://", "https://")):
-        raise GatewayError("url 必须以 http:// 或 https:// 开头", 400, "bad_url")
+    transport = (body.transport or "http").strip().lower() or "http"
+    if transport not in ("http", "stdio"):
+        raise GatewayError("transport 只允许 http 或 stdio", 400, "bad_transport")
+
+    args = [str(a) for a in body.args]
+    env = dict(body.env)
+    command = ""
+    cwd = ""
+    if transport == "http":
+        if not body.url.startswith(("http://", "https://")):
+            raise GatewayError("url 必须以 http:// 或 https:// 开头", 400, "bad_url")
+        # HTTP 传输不使用本机启动参数；清空以免把无用密钥一并保存
+        args, env = [], {}
+    else:
+        command = (body.command or "").strip()
+        cwd = (body.cwd or "").strip()
+        if not command:
+            raise GatewayError("stdio 传输必须提供 command", 400, "bad_mcp_stdio_command")
+        if "\x00" in command or any("\x00" in a for a in args) or "\x00" in cwd:
+            raise GatewayError("command/args/cwd 含非法字符", 400, "bad_mcp_stdio_config")
+        for key, value in env.items():
+            if not isinstance(key, str) or not key or "=" in key or "\x00" in key:
+                raise GatewayError("env 变量名不合法", 400, "bad_mcp_env")
+            if not isinstance(value, str) or "\x00" in value:
+                raise GatewayError("env 变量值不合法", 400, "bad_mcp_env")
+
     if db.query(McpServer).filter(McpServer.name == body.name).first():
         raise GatewayError("同名 MCP Server 已存在", 409, "mcp_exists")
     srv = McpServer(
-        name=body.name, url=body.url,
+        name=body.name, transport=transport, url=body.url,
         auth_token=encrypt_token(body.auth_token) if body.auth_token else "",
+        command=command,
+        args_json=json.dumps(args, ensure_ascii=False),
+        env_json=encrypt_token(json.dumps(env, ensure_ascii=False)) if env else "",
+        cwd=cwd,
         prefix=body.prefix, enabled=body.enabled,
     )
     db.add(srv)
     db.commit()
-    sync = await sync_server(db, srv)
+    server_id = srv.id
+    try:
+        sync = await sync_server(db, srv)
+    except Exception:
+        # 首次 sync 失败：回滚半成品 Server / 工具 / 策略 / 路由，避免留下不可用条目
+        from gateway.mcp.client import _drop_routes
+
+        try:
+            db.rollback()
+            for tool in (
+                db.query(ToolRegistry)
+                .filter(ToolRegistry.server == f"mcp:{server_id}")
+                .all()
+            ):
+                db.query(ToolPolicy).filter(ToolPolicy.tool_id == tool.id).delete()
+                db.delete(tool)
+            row = db.get(McpServer, server_id)
+            if row is not None:
+                db.delete(row)
+            db.commit()
+        except Exception:  # noqa: BLE001 - 清理失败不掩盖原始同步错误
+            db.rollback()
+        _drop_routes(server_id)
+        raise
     srv.last_sync_at = datetime.utcnow()
     db.commit()
-    return {"id": srv.id, "sync": sync}
+    return {"id": srv.id, "transport": srv.transport, "sync": sync}
 
 
 @admin_router.post("/mcp_servers/{server_id}/sync", dependencies=[Depends(require_admin_write)])
@@ -1833,7 +1907,7 @@ def resume_agent(agent_id: str, db: Session = Depends(get_db)):
 
 @admin_router.post("/agents/{agent_id}/test_connection", dependencies=[Depends(require_admin)])
 def test_agent_connection(agent_id: str, db: Session = Depends(get_db)):
-    """对 callback_url 发轻探（SSRF 校验回环放行仅测试用途，整体 try/except）。"""
+    """对 callback_url 发轻探；出站前执行 SSRF 校验，且不跟随重定向。"""
     import time as _time
     import httpx as _httpx
 
@@ -1844,12 +1918,20 @@ def test_agent_connection(agent_id: str, db: Session = Depends(get_db)):
         return {"ok": False, "latency_ms": 0.0, "detail": "未配置回调地址"}
     t0 = _time.time()
     try:
-        r = _httpx.get(agent.callback_url, timeout=3.0)
+        if settings.ssrf_protection_enabled:
+            from gateway.security.ssrf import SsrfBlocked, assert_url_allowed
+
+            try:
+                assert_url_allowed(agent.callback_url)
+            except SsrfBlocked:
+                return {"ok": False, "latency_ms": 0.0,
+                        "detail": "回调地址被 SSRF 防护拦截（仅允许公网地址或显式白名单主机）"}
+        r = _httpx.get(agent.callback_url, timeout=3.0, follow_redirects=False)
         latency = (_time.time() - t0) * 1000
         ok = 200 <= r.status_code < 500
         return {"ok": ok, "latency_ms": round(latency, 2),
                 "detail": f"回调可达，HTTP {r.status_code}" if ok else f"回调返回 HTTP {r.status_code}"}
-    except Exception as exc:  # 回环/私网在测试用途下放行，仅记录失败
+    except Exception as exc:  # noqa: BLE001 - 网络失败只记录类型，不回显内部地址
         latency = (_time.time() - t0) * 1000
         return {"ok": False, "latency_ms": round(latency, 2),
                 "detail": f"回调不可达：{type(exc).__name__}"}

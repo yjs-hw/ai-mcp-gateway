@@ -21,7 +21,7 @@ from gateway.models import Tenant, ToolRegistry
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
-SERVER_INFO = {"name": "ai-gateway", "version": "0.1.0-alpha"}
+SERVER_INFO = {"name": "ai-gateway", "version": "0.2.0-alpha"}
 SERVER_INSTRUCTIONS = (
     "AI Gateway MCP endpoint. All tools are governed by tenant auth, "
     "tool-level policy, budget, audit hash-chain and human confirmation. "

@@ -65,6 +65,14 @@ async def _embed(text: str) -> list[float]:
     import httpx  # 延迟导入，未配置嵌入后端时零开销
 
     url = settings.semantic_cache_embed_url.rstrip("/") + "/embeddings"
+    if settings.ssrf_protection_enabled:
+        from gateway.security.ssrf import SsrfBlocked, assert_url_allowed
+
+        try:
+            assert_url_allowed(url)
+        except SsrfBlocked as exc:
+            # 不把目标地址写入日志/告警
+            raise ValueError("嵌入服务地址被 SSRF 防护拦截") from exc
     headers = {"Content-Type": "application/json"}
     if settings.semantic_cache_embed_api_key:
         headers["Authorization"] = f"Bearer {settings.semantic_cache_embed_api_key}"
@@ -72,10 +80,19 @@ async def _embed(text: str) -> list[float]:
         "model": settings.semantic_cache_embed_model or "text-embedding-3-small",
         "input": [text],
     }
-    async with httpx.AsyncClient(timeout=settings.semantic_cache_embed_timeout) as client:
-        resp = await client.post(url, headers=headers, json=payload)
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.semantic_cache_embed_timeout, follow_redirects=False
+        ) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+        if 300 <= resp.status_code < 400:
+            raise ValueError("嵌入服务返回重定向，安全策略不跟随")
         resp.raise_for_status()
         data = resp.json()
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 不把底层 URL/网络细节写入日志
+        raise ValueError("嵌入服务请求失败") from exc
     vec = data["data"][0]["embedding"]
     if len(_EMBED_CACHE) >= _EMBED_CACHE_MAX:
         _EMBED_CACHE.pop(next(iter(_EMBED_CACHE)))

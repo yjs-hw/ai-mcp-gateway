@@ -44,6 +44,8 @@ SECRET_FIELDS: list[tuple[Any, str, str | None]] = [
     (AdminUser, "admin_key", "admin_key_hash"),
     (AgentRegistry, "auth_credential", "auth_hash"),
     (McpServer, "auth_token", None),
+    # stdio MCP 的自定义环境变量可能含第三方密钥，随主密钥轮换一并重加密
+    (McpServer, "env_json", None),
     (ModelChannel, "api_key", None),
 ]
 

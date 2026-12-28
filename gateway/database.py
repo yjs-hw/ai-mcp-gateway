@@ -110,6 +110,12 @@ def _lightweight_migrations() -> None:
             ("tool_registry", "is_demo", "BOOLEAN DEFAULT 0"),
             ("model_channels", "is_demo", "BOOLEAN DEFAULT 0"),
             ("tool_policies", "require_confirmation", "BOOLEAN DEFAULT 0"),
+            # v1.6：外部 MCP Server 支持 stdio 传输（旧数据默认仍为 http）
+            ("mcp_servers", "transport", "VARCHAR(16) DEFAULT 'http'"),
+            ("mcp_servers", "command", "VARCHAR(512) DEFAULT ''"),
+            ("mcp_servers", "args_json", "TEXT DEFAULT '[]'"),
+            ("mcp_servers", "env_json", "TEXT DEFAULT ''"),
+            ("mcp_servers", "cwd", "VARCHAR(512) DEFAULT ''"),
         ]
         for table, col, ddl in wanted:
             cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -154,6 +160,11 @@ def _pg_migrations() -> None:
         ("tool_registry", "is_demo", "BOOLEAN DEFAULT FALSE"),
         ("model_channels", "is_demo", "BOOLEAN DEFAULT FALSE"),
         ("tool_policies", "require_confirmation", "BOOLEAN DEFAULT FALSE"),
+        ("mcp_servers", "transport", "VARCHAR(16) DEFAULT 'http'"),
+        ("mcp_servers", "command", "VARCHAR(512) DEFAULT ''"),
+        ("mcp_servers", "args_json", "TEXT DEFAULT '[]'"),
+        ("mcp_servers", "env_json", "TEXT DEFAULT ''"),
+        ("mcp_servers", "cwd", "VARCHAR(512) DEFAULT ''"),
     ]
     for table, col, ddl in wanted:
         try:
@@ -179,6 +190,15 @@ def _pg_migrations() -> None:
                     text(
                         f"ALTER TABLE {table} ALTER COLUMN {col} TYPE VARCHAR(512)"
                     )
+                )
+        except Exception:  # noqa: BLE001
+            continue
+    # 工具描述放宽为 TEXT：官方 MCP 工具描述可达数百字符（fetch / filesystem）
+    for table, col in [("tool_registry", "description")]:
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(f"ALTER TABLE {table} ALTER COLUMN {col} TYPE TEXT")
                 )
         except Exception:  # noqa: BLE001
             continue

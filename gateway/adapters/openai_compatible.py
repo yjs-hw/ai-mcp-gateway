@@ -9,7 +9,7 @@ from typing import Any, AsyncIterator, Optional
 
 import httpx
 
-from gateway.adapters.base import AdapterError, BaseAdapter, _get_client
+from gateway.adapters.base import AdapterError, BaseAdapter, _get_client, _redirect_error
 from gateway.adapters.registry import register
 from gateway.config import settings
 from gateway.security.ssrf import assert_url_allowed, SsrfBlocked
@@ -59,6 +59,8 @@ class OpenAICompatibleAdapter(BaseAdapter):
                 headers=self.build_headers(),
                 timeout=timeout,
             ) as resp:
+                if 300 <= resp.status_code < 400:
+                    raise _redirect_error(resp, url)
                 if resp.status_code >= 400:
                     text = (await resp.aread()).decode("utf-8", "replace")[:500]
                     raise AdapterError(

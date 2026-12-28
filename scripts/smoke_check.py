@@ -173,6 +173,9 @@ def run() -> None:
                 proc.kill()
                 proc.wait(timeout=10)
             log_file.close()
+            # Windows 上子进程刚退出时，其继承的日志文件句柄可能延迟释放；
+            # 稍等片刻再退出临时目录上下文，避免清理 gateway.log 时偶发 WinError 32。
+            time.sleep(0.25)
 
     print("[ok] smoke check passed")
 

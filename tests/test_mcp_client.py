@@ -32,7 +32,13 @@ def ctx(tmp_path, monkeypatch):
             s.close()
 
     async def fake_fetch(url, token=""):
-        return [{"name": "translate", "description": "翻译", "inputSchema": {"type": "object"}}]
+        # 明确声明只读：v1.6 起未声明 readOnlyHint 的外部工具按高风险要求人工确认
+        return [{
+            "name": "translate",
+            "description": "翻译",
+            "inputSchema": {"type": "object"},
+            "annotations": {"readOnlyHint": True},
+        }]
 
     async def fake_call(url, token, name, arguments):
         return {"translated": arguments.get("text", ""), "by": name}

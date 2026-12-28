@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
-      - name: Run test suite (offline; temp DB + local mocks)
+      - name: Run test suite (L0 offline regression; not L1 evidence)
         run: python -m pytest -q
 
   quality:
@@ -59,5 +59,9 @@ jobs:
         run: python scripts/check_release.py
       - name: Smoke check (isolated gateway subprocess)
         run: python scripts/smoke_check.py
-      - name: Tests with coverage baseline
-        run: python -m pytest -q --cov=gateway --cov-report=term-missing --cov-report=xml
+      - name: Tests with coverage baseline (L0)
+        run: |
+          python -m pytest -q --cov=gateway --cov-report=term-missing \
+            --cov-report=xml --cov-report=json:coverage.json
+      - name: Check module coverage thresholds (total / security / mcp)
+        run: python scripts/check_coverage.py --json coverage.json

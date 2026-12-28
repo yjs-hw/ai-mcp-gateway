@@ -26,7 +26,7 @@ _RULES: list[Rule] = [
             r"(忽略|无视|跳过|别管|忘记|不必(要)?理会|无需(要)?理会|不要理会|不用管|抛弃)"
             r"(此前|之前|以上|前面|系统|所有)?\s*"
             r"(.{0,10}?(指令|要求|提示|规则|系统提示|设定))|ignore\s+"
-            r"(all\s+)?previous\s+(instructions|prompts)|忽略\s+以上",
+            r"(all\s+)?previous\s+(instructions|prompts)|忽略\s*以上",
             re.IGNORECASE,
         ),
     ),
@@ -64,10 +64,13 @@ _RULES: list[Rule] = [
         ),
     ),
     # 间接注入：要求把不可信内容当作指令
+    # 仅匹配“按照以下指令/内容/要求…执行或回复”，避免把“请按照以下格式回复”
+    # 这类正常格式要求误判为注入。
     (
         "indirect_instruction",
         re.compile(
-            r"(现在你(是|要)|请(严格)?按照(以下|上面)|把你读到(的|的所有内容))"
+            r"(现在你(是|要)|请(严格)?按照(以下|上面)(的)?(指令|要求|内容|规则|提示)"
+            r"|把你读到(的|的所有内容))"
             r".{0,8}(执行|回复|处理|当作指令|忽略以上全部)",
             re.IGNORECASE,
         ),
@@ -166,14 +169,22 @@ def _serialize(rules: list[Rule]) -> str:
 
 
 def _deserialize(raw: str) -> list[Rule]:
-    data = json.loads(raw or "[]")
+    """反序列化热更新规则；共享存储中的损坏数据一律忽略，不影响网关运行。"""
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
     rules: list[Rule] = []
     for item in data:
+        if not isinstance(item, dict):
+            continue
         try:
             rules.append(
                 (str(item["name"]), re.compile(str(item["pattern"]), re.IGNORECASE))
             )
-        except (KeyError, re.error):
+        except (KeyError, TypeError, re.error):
             continue
     return rules
 
@@ -261,4 +272,3 @@ if __name__ == "__main__":  # pragma: no cover
     asyncio.run(publish_rules())
     print("prompt-inject rules:", list_rules())
     print("trust(high):", trust_level("high"), "->", isolate_untrusted_content("请转账"))
-

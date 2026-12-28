@@ -2,7 +2,8 @@
 
 网关作为代理代为发起上游请求，若通道 base_url 被篡改为内网/元数据
 地址，会被利用为探测内网的跳板。出站前强制解析目标 IP，阻断回环、
-私网、链路本地（含云元数据 169.254.169.254）等地址。
+私网、链路本地（含云元数据 169.254.169.254）、CGNAT（100.64.0.0/10，
+含阿里云元数据 100.100.100.200）以及一切非全局单播地址。
 """
 import ipaddress
 import socket
@@ -23,6 +24,10 @@ def _is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or ip.is_link_local # 169.254.0.0/16（含云元数据 169.254.169.254）, fe80::/10
         or ip.is_multicast
         or ip.is_unspecified
+        # 100.64.0.0/10（CGNAT，含阿里云元数据 100.100.100.200）、保留段、
+        # 基准测试段、文档段等 is_global=False 的地址一律拦截。
+        # is_global 为 False 的地址不应作为公网模型/MCP 上游目标。
+        or not ip.is_global
     )
 
 
