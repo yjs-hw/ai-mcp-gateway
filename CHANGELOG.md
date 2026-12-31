@@ -35,9 +35,13 @@ PostgreSQL compatibility fix and real infrastructure verification.
 ### Changed
 
 - Version bumped to `0.3.1-alpha` (MCP client/server info and release hygiene).
-- L1 re-run on commit `77b505e`: **43 pass / 0 fail / 2 blocked / 45 total**;
-  scenarios 1/2/4 pass. Public httpbin redirect-to-loopback returns HTTP 403 at
-  the provider (anti-SSRF policy) and local Ollama was not available.
+- L1 re-run on commit `77b505e`, then post-release with a real local Ollama on
+  `6a9d835`: **44 pass / 0 fail / 1 blocked / 45 total**; scenarios 1/2/4 pass
+  and scenario 3 is partial (7/8). Real Ollama v0.1.48 (`qwen2:0.5b`) was
+  detected and called through the gateway under the SSRF allowlist (S3-08:
+  HTTP 200, 12/2 tokens, audit found, 612 ms). Only public httpbin
+  redirect-to-loopback remains blocked (HTTP 403 anti-SSRF policy at the
+  provider).
 - Full L0: **740 passed**; coverage total 78.20%, security 87.08%, mcp 80.83%.
 - Verification in this round: local PostgreSQL 16.16 upgrade from a
   0.2.0-alpha schema (old rows preserved, columns and widths applied, admin API
@@ -47,10 +51,10 @@ PostgreSQL compatibility fix and real infrastructure verification.
 
 ### Remaining / not verified
 
-- Public `httpbin.org` 302 (provider rejects loopback redirect with 403), real
-  Ollama allowlist, Helm cluster install, Docker Compose full-stack run,
-  production traffic, independent security audit and provider invoice
-  reconciliation.
+- Public `httpbin.org` 302 (provider rejects loopback redirect with 403), Helm
+  cluster install, Docker Compose full-stack run, production traffic,
+  independent security audit and provider invoice reconciliation.
+- Real Ollama was verified with v0.1.48; newer Ollama versions were not tested.
 - Official Redis 7 was verified by the CI integration script/service container;
   L1 scenario 4 still used Memurai 4.1.2. Full L1 was not run on PostgreSQL.
 - The previously documented multi-instance state gaps, A2A/task suspension,

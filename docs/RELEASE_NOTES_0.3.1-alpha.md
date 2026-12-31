@@ -40,25 +40,34 @@ not contain API keys, credentials, databases or private license material.
   `model_key*.txt`, `github_token*.txt`, `github_deploy_key*` and
   `github_known_hosts*`; the release-hygiene test asserts the container-context
   exclusions.
-- L1 was re-run on commit `77b505e`: **43 pass / 0 fail / 2 blocked / 45 total**.
-  Scenarios 1 (real DeepSeek model), 2 (official MCP + model-initiated tool) and
-  4 (key rotation + shared Memurai instances) pass. Scenario 3 remains `partial`:
-  `httpbin.org` and `httpbingo.org` both return HTTP 403 for redirect-to-loopback
-  requests (their own anti-SSRF policy), and no local Ollama model was available.
-  The gateway's redirect-target rejection is independently exercised by the
-  local 302 fault-injection check (S3-06).
+- L1 was re-run on commit `77b505e`, and again post-release with a real local
+  Ollama on `6a9d835`: **44 pass / 0 fail / 1 blocked / 45 total**. Scenarios 1
+  (real DeepSeek model), 2 (official MCP + model-initiated tool) and 4 (key
+  rotation + shared Memurai instances) pass. Scenario 3 is `partial` (7/8):
+  real Ollama v0.1.48 (`qwen2:0.5b`) was detected and called through the
+  gateway under the SSRF allowlist (HTTP 200, 12/2 tokens, audit found, 612 ms);
+  only public `httpbin.org`/`httpbingo.org` remains blocked because both return
+  HTTP 403 for redirect-to-loopback requests (their own anti-SSRF policy). The
+  gateway's redirect-target rejection is independently exercised by the local
+  302 fault-injection check (S3-06).
 
 ## Verification summary
 
 - L0 offline regression: **740 passed**; coverage total **78.20%**, security
   **87.08%**, mcp **80.83%** — all thresholds pass. Ruff, Bandit (medium/high 0),
   `pip-audit` and offline smoke passed locally.
-- GitHub Actions CI run
-  [#6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987):
-  **success**, all **7 jobs** passed — Python 3.10–3.13 tests, quality gates,
-  PostgreSQL 16 + official Redis 7 integration, and Docker build + container
-  smoke.
-- L1 report: generated at `2026-12-31T11:07:49+00:00` from commit `77b505e`;
+- GitHub Actions CI runs
+  [#6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987)
+  (code commit `77b505e`) and
+  [#7](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52954689539)
+  (docs/tag commit `6a9d835`): **success**, all **7 jobs** passed each —
+  Python 3.10–3.13 tests, quality gates, PostgreSQL 16 + official Redis 7
+  integration, and Docker build + container smoke.
+- Post-release L1 report: generated at `2026-12-31T11:42:43+00:00` from
+  `6a9d835`; S3-08 (real Ollama) passes with usage 12/2 tokens and an audit
+  record. The 0.3.1-alpha tag snapshot itself records the earlier 43/2 run;
+  this addendum and the main-branch report reflect the later Ollama test.
+- L1 evidence:
   detailed evidence is in `docs/live_verify_report.md` / `.json` and
   `docs/quality_baseline.md` section 9 (Chinese detailed records; this release
   note and README summarize in English).
@@ -72,8 +81,9 @@ not contain API keys, credentials, databases or private license material.
 
 ## Not verified / known limitations
 
-- Local Ollama allowlist (`S3-08`) and public `httpbin.org` 302 (`S3-05`) remain
-  blocked for the reasons above; neither is represented as a pass.
+- Public `httpbin.org` 302 (`S3-05`) remains blocked for the reason above; it is
+  not represented as a pass. Real Ollama was verified with v0.1.48
+  (`qwen2:0.5b`); newer Ollama versions were not tested.
 - Helm **cluster install** was not run (only Helm 3.21.3 lint/template). Docker
   **Compose full-stack** deployment was not run; CI verifies the image build,
   single-container health, and separate PostgreSQL/Redis service integration.

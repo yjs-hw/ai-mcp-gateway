@@ -316,4 +316,4 @@
 |---|---|---|
 | 21 长外部 MCP 工具名在 PostgreSQL 上写入复核/审计失败 | 已修复（PG 实跑 + L0 回归） | `tool_registry.name` 已允许 128 字符，但 `approval_tickets.tool_name`、`audit_logs.tool_name` 仍为 `varchar(64)`；PG 上 91 字符工具名写工单触发 `StringDataRightTruncation`。模型两列改为 128，PG 迁移对三列执行 `ALTER COLUMN ... TYPE VARCHAR(128)`，并新增 `tests/test_postgres_schema_compat.py`（2 项）。修复后在 PG 16.16 上完成 91/90 字符工具名写入/管理 API 创建与清理；CI `infra` job 在 `postgres:16` 上再次验证 93/94 字符工具名及五表写入。详见 `docs/quality_baseline.md` 第九节。 |
 
-> 0.3.1-alpha 同时完成本地 Helm 3.21.3 lint/template、GitHub Actions 官方 Redis 7 + PostgreSQL 16 服务集成和真实 Docker 构建/容器冒烟。仍未验证项（Ollama、httpbin loopback 302、Helm 集群实装、Docker Compose 全栈、生产流量、独立审计、供应商账单）见质量基线 9.6，不得写成已通过。
+> 0.3.1-alpha 同时完成本地 Helm 3.21.3 lint/template、GitHub Actions 官方 Redis 7 + PostgreSQL 16 服务集成和真实 Docker 构建/容器冒烟；随后用真实 Ollama v0.1.48（qwen2:0.5b）补跑 L1，S3-08 通过，L1 更新为 44 pass / 0 fail / 1 blocked（仅公网 httpbin loopback 302 blocked）。较新 Ollama 版本未验证；其余仍未验证项（httpbin loopback 302、Helm 集群实装、Docker Compose 全栈、生产流量、独立审计、供应商账单）见质量基线 9.6，不得写成已通过。
