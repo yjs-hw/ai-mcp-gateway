@@ -270,3 +270,38 @@
 | 18 async 路由同步 DB | 部分修复 | MCP 工具治理热路径（认证/策略/审计/涉密/确认/句柄）经 `run_db` 线程池分流；普通 chat/stream/admin 全量 AsyncSession 未迁移 |
 | 19 SSRF 连接期钉扎 | 已修复 | pinned transport 连接已校验 IP，覆盖模型、语义缓存、HTTP MCP、RSS、管理探测 |
 | 20 handles / semantic_inject 未接线 | 已修复 | 二者均接入 `/v1/tools/call` 主链路并新增集成回归，句柄共享化 |
+
+---
+
+## 第三轮整合状态（2026-12-31，已合入主仓库 0.3.0-alpha，提交 `b69d158`）
+
+> 第一/二轮修复已从修复副本合入主仓库；本轮继续修复审查残留并完成真实模型 L1（43 pass / 0 fail / 2 blocked）。详见 `docs/security_hardening_round3.md` 与 `docs/quality_baseline.md` 第八节。
+
+| 编号 | 最终状态 | 第三轮补充 / 证据 |
+|---|---|---|
+| 1 流式涉密/输出策略 | 已修复（L0 + L1 旁路回归） | 合入流式门禁/输出策略；L1 场景 1/2 真实模型流式与真实 MCP 通过 |
+| 2 租户策略/Agent 绑定 | 已修复（L0） | 合入 `bound_tools` 双入口强制；确认前对令牌载荷重跑绑定；`resolve_agent` 必须有凭证 |
+| 3 确认令牌 | 已修复（L0） | 追加 app/agent 绑定、确认前重跑 desc_pin/Schema/authorize/涉密/绑定、原子 `GET+DEL`；新增跨 Agent/跨租户/并发消费测试 |
+| 4 Agent 认证租户归属 | 已修复（L0） | 合入停用租户/无租户拒绝；新 Agent 必填 tenant_id |
+| 5 管理端 RBAC/密钥暴露 | 部分修复（L0） | 审计员 Key 随机化、不打印明文、Windows ACL/`.gitignore`；列表对 auditor/tenant_admin 掩码；tenant_admin 写接口默认拒绝；心跳鉴权；`/admin/config` 写权限。**租户管理员部分读接口/导出仍未全量按租户过滤，完整 RBAC 未完成** |
+| 6 预算隔离 | 已修复（L0） | tenant_id 隔离基础上，task+session 同时检查/累计、加 TTL；新增双维度测试 |
+| 7 Redis 固定窗口 TTL | 已修复（L0） | 合入；另有 Redis 多副本 L1 证据 |
+| 8 工作区隔离/符号链接 | 已修复（L0） | 合入租户目录；Windows 无语义链接权限时测试用目录联接等价验证；L1 内置写文件检查已适配新目录 |
+| 9 stdio 环境泄漏 | 已修复（L0） | 合入最小 env 白名单；官方 fetch/filesystem L1 在收窄环境下真实运行通过 |
+| 10 MCP 2026-07-28/版本协商 | 部分修复 | 版本头/initialize 按客户端支持版本协商；完整无状态多副本语义仍需 L1/后续 |
+| 11 多副本状态 | 部分修复 | profiles/路由版本（共享 DB）、句柄（kv_store）、限流与配额（Redis/共享 DB）已覆盖；其他进程内状态未迁移；L1 双进程限流/配额 429 通过 |
+| 12 流式幂等重放 | 已修复（L0） | 第一/二轮已接入翻译器重放；并发幂等占位仍未实现（见 B9） |
+| 13 隐私/涉密状态取值 | 已修复（L0） | 第一/二轮已改用 DB 生效值 |
+| 14 auto 级联/缓存降级 | 部分修复 | 流式输出策略接入；auto 级联与缓存降级未完整改造 |
+| 15 PII 占位符跨消息 | 已修复（L0） | 共享计数器已合入并回归 |
+| 16 管理端/个人端小问题 | 部分修复 | 前端 XSS/默认 Key/演示角色清理、掩码、心跳/配置写权限、审计操作人等已做；其余小项未全量处理 |
+| 17 参数强校验/执行异常 | 部分修复 | 递归 JSON Schema 强校验已接入；执行器未实现/上游 isError 的审计计费语义未完全收口 |
+| 18 async 同步 Session | 部分修复 | MCP 工具治理热路径 `run_db` 分流已合入；普通 chat/stream/admin 全量 AsyncSession 未迁移 |
+| 19 SSRF 连接期钉扎 | 已修复（L0） | pinned transport 合入并 fail-closed；模型/语义缓存/HTTP MCP/RSS/管理探测接入；真实 SSRF L1 仍为 6/8（httpbin/Ollama 外部前提 blocked） |
+| 20 未接线模块 | 已修复 | handles / semantic_inject 已接 `/v1/tools/call` 主链路并有集成回归；多副本语义边界见文档 |
+
+### 第三轮新增测试（2026-12-31）
+
+- `tests/test_security_hardening_round3.py`：16 项，覆盖确认令牌绑定/并发消费、工单动作租户与核销、签名 nonce 顺序、限流租户隔离、双维度预算、语义缓存模型/数字实体隔离、输出密钥掩码、tool_monitor 输出 Schema 与租户隔离、Agent 身份凭证、管理端掩码逻辑。
+- 全量 L0：**738 passed**；覆盖率 total **77.99%**、security **87.08%**、mcp **80.83%**（全部门槛 PASS）。
+- 真实模型 L1（commit `b69d158`）：**43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total，overall=partial**；场景 1/2/4 pass，场景 3 仅 httpbin 403 与 Ollama blocked。

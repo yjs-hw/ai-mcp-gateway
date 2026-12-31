@@ -1,4 +1,6 @@
-# 0.2.0-alpha 质量基线与真实验收记录
+# 质量基线与真实验收记录（0.2.0-alpha → 0.3.0-alpha）
+
+> **最新结论见第八节（0.3.0-alpha，2026-12-31，真实模型 L1：43 pass / 0 fail / 2 blocked）。** 第一至七节为历史记录（0.2.0-alpha 与 2026-12-29 加固副本），不代表当前版本。
 
 - 日期：2026-12-28
 - 范围：`main` 分支（`a80efbe` 及后续文档提交），对应版本 `0.2.0-alpha`
@@ -213,3 +215,102 @@ L1（只从当前进程环境变量读取凭据；真实 Key 不要写入仓库�
 > 第二轮加固已完成：`validate_params` 递归强校验、SSRF 连接期 IP 钉扎（模型/语义缓存/管理探测/HTTP MCP 共用 pinned 传输）、`semantic_inject` 输入/输出主链接线、`handles` 句柄异步生命周期接入 kv_store、profiles 与 MCP 路由表跨 worker 版本刷新。
 >
 > 仍未完全闭环项：① 多副本状态以共享数据库快照/版本作为同步介质，**不是 Redis 全量迁移**（仅句柄在配置 Redis 时跨进程共享）；② async 路由同步 DB 仅在 **MCP 工具治理热路径**（认证、策略、审计、涉密判定、确认令牌、句柄/语义）改为 `run_db` 线程池分流，普通 chat/stream/admin 路由仍直接使用同步 Session，全项目 AsyncSession 迁移未完成。不得写成已通过真实验收。
+
+---
+
+## 八、2026-12-31 安全加固合入与真实模型 L1（0.3.0-alpha，当前版本）
+
+### 8.1 结论
+
+- 版本：**0.3.0-alpha**，代码提交 `b69d158`（分支 `fix/security-hardening-1229` 合入 `main` 后）。
+- L0：**738 passed**，总覆盖率 **77.99%**，security **87.08%**，mcp（含 `mcp_bridge.py`）**80.83%**，三项门槛全部 PASS。
+- L1：**43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total，overall=partial**。场景 1（真实模型，13/13）、场景 2（真实 MCP + 模型自主调用工具，15/15）、场景 4（真实轮换/多副本，9/9）均为 **pass**；场景 3 为 partial，仅公网 `httpbin.org` 返回 403 与本机无 Ollama 两项 blocked。
+- L1 使用本机临时环境变量提供的真实 DeepSeek API Key（`MODEL_BASE_URL=https://api.deepseek.com/v1`、`MODEL_NAME=deepseek-chat`）；Key 未写入仓库、报告或日志，报告已做泄漏扫描（URL/IP/Key/密文/本地路径 0 命中）。
+
+### 8.2 L0 实测（Windows / Python 3.13.9）
+
+| 检查 | 结果 |
+|---|---|
+| `pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing` | **738 passed**（新增 `test_security_hardening_fixes.py` 15、`test_enterprise_hardening_round2.py` 7、`test_security_hardening_round3.py` 16；原有 700 全部保持） |
+| 总覆盖率 | **77.99%**（8916 / 11432），门槛 ≥75% PASS |
+| security 覆盖率 | **87.08%**（1732 / 1989），门槛 ≥85% PASS |
+| mcp 覆盖率（`gateway/mcp/**` + `gateway/mcp_bridge.py`） | **80.83%**（1417 / 1753），门槛 ≥80% PASS |
+| Ruff | `ruff check gateway tests scripts` 通过 |
+| Bandit | `bandit -c pyproject.toml -q -r gateway -ll` 退出码 0，中/高危 0 |
+| 离线冒烟 | `scripts/smoke_check.py` 通过（启动、版本 0.3.0-alpha、静态页、五步就绪、工作区、鉴权 `/v1/models`） |
+| 完整性基线 | 已重新生成并与当前 14 个核心文件一致 |
+| 发布门禁 / 依赖审计 | 见 8.5 发布前复核（合入文档后复验） |
+
+L0 测试只是离线回归（大量使用临时 SQLite、本地 HTTP 监听器、构造夹具；conftest 全局关闭 SSRF 是单测约定），**不作为 L1 证据，也不证明真实模型/生产安全**。本轮新增/更新的测试包括：
+
+- 第一/二批：`test_security_hardening_fixes.py`（15 项：流式涉密/脱敏、租户策略、Agent 绑定、一次性令牌与工单、Agent 认证、审计员 Key、租户预算、Redis TTL、工作区链接越界、stdio env 白名单、PII 计数、流式重放）与 `test_enterprise_hardening_round2.py`（7 项：参数 Schema 强校验、IP 钉扎、语义注入、句柄生命周期、profiles/路由同步、线程分流）。
+- 第三批：`test_security_hardening_round3.py`（16 项：令牌租户/应用/Agent 绑定与并发一次性、工单动作/租户/核销、先验签后占 nonce、限流租户隔离、预算双维度、语义缓存模型/数字实体隔离、更多输出密钥掩码、tool_monitor 输出 Schema 语义与租户隔离、Agent 身份凭证要求、管理掩码）。
+- 既有测试按新安全语义调整：`test_coverage_keyctl.py`（dry-run 不换 Key、坏密文预检中止、失败回滚）、`test_coverage_mcp_server.py`（协议协商/输入 Schema 扩展/内部错误脱敏）、`test_approvals.py`/`test_eval_baseline.py`（Agent 身份必须带 X-Agent-Key）、`test_admin_agents.py`（心跳鉴权）、`test_enterprise.py`（tenant_admin 写操作默认 403）。
+
+### 8.3 L1 实测（真实 DeepSeek API + 官方 MCP + 真实 Redis 兼容服务）
+
+- 报告：[`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)，commit `b69d158de7fc81228c65506f74b5df43b7ab9c33`，生成时间 `2026-12-31T10:19:49+00:00`。
+- 环境：Windows、Python 3.13.9、Node v26.15.1、uvx 0.14.0、Memurai Developer 4.1.2（Redis 7.2.5 API 兼容；不是官方 Redis Server）、DeepSeek `deepseek-chat` 真实 API。
+- 单价口径：L1 显式设置 `MODEL_COST_INPUT=0.001`、`MODEL_COST_OUTPUT=0.002`（金额/1000 tokens）；逐条核对网关记账=usage×配置单价。**这是网关记账一致性验证，不是 DeepSeek 实际账单核对**（未自动读取供应商账单）。
+- 真实上游调用：S1 10 次（6 非流 + 1 流式 + 缓存首问 + 幂等首调 + 配额首调）；S2-13 模型自主工具调用 1 次；S4-02/03 轮换前后各 1 次；S4R-05 1 次；报告统计 **14 条记录带真实上游模型调用**。
+
+| 场景 | 结果 | 真值摘要 |
+|---|---|---|
+| 1 · 真实模型通道 | **pass**（13/13） | 10 次真实调用；例如 S1-01 prompt/completion=13/32、金额 0.000077、1192ms；S1-07 流式 14/35 tokens；S1-09 缓存命中 0/0 tokens、金额 0、253ms；S1-11 幂等重放 0/0、无新增审计；S1-13 低配额租户真实 429 `quota_exceeded`；usage、审计、`X-Gateway-Cost` 逐条核对一致 |
+| 2 · 真实 MCP 与工具治理 | **pass**（15/15） | 官方 fetch/filesystem 真 stdio 握手与 tools/list；经管理 API 注册、`/mcp` 与 `/v1/tools/call` 转发；官方 write_file 挂起→确认→真实落盘（无 preview，如实记录）；内置 write_text_file 真实 diff；篡改描述 1 字符重同步 409；**S2-13 真实模型在 Agent 环中自主选择并调用真实 filesystem 读工具，2579/124 tokens，金额 0.002827，读回 canary 成功** |
+| 3 · 真实 DNS / 网络 SSRF | **partial**（6/8） | localtest.me、nip.io 真实解析 loopback 建连前拒绝；169.254.169.254、10.0.0.1 被拒；本地真实 302 故障注入的目标 loopback 被 SSRF 校验拒绝、监听器 0 触达；localhost 白名单放行；httpbin.org 403 blocked；Ollama 未配置 blocked |
+| 4 · 真实密钥轮换 / 多副本 | **pass**（9/9） | `keyctl rotate --apply` 更换主密钥/历史追加/密文重加密/重启后旧租户 Key 仍可用；**轮换前后真实模型调用成功**（13/27 tokens 金额 0.000067；12/30 tokens 金额 0.000072，与 usage 一致）；两真实进程共用 Memurai：前 2 请求跨进程放行、A 第 3/B 第 4 请求真实 429；**真实模型调用使共享 DB 配额增长 29 tokens，两副本读数一致，副本 B 拒绝 429 quota_exceeded** |
+
+### 8.4 本轮修复清单（与 `docs/security_hardening_round3.md` 对应）
+
+1. 合入第一/二批加固：流式涉密/输出策略、租户策略/Agent 绑定、确认令牌高熵与租户绑定、工单 `used_at`、Agent 认证租户校验、审计员 Key、预算租户隔离、Redis 固定窗口 TTL、工作区租户隔离与链接越界、stdio env 白名单、MCP 分页/空列表保护、pinned-IP SSRF 传输、递归参数 Schema 校验、handles 与 semantic_inject 主链接线、profiles/路由跨 worker 版本、工具热路径 DB 分流。
+2. 补完审查残留：令牌绑定 app/agent + 确认前重跑 desc_pin/Schema/策略/涉密/工具绑定 + 原子消费；工单 action/tenant 校验与原子核销；`resolve_agent` 必须凭证；管理端明文 Key 掩码与 tenant_admin 写接口默认拒绝；heartbeat 鉴权；`/admin/config` 写权限；SSRF 错误不再回显 IP/URL 且 pinned 传输 fail-closed；Windows 密钥 ACL/不打印明文 Key/`.gitignore`；keyctl 真 dry-run 与预检/回滚；更多输出密钥掩码；先验签后原子占 nonce；SWRR/explain、半开熔断、30s 超时下限、指纹连续性；租户接口桶/可信用户身份；task+session 双预算；语义缓存模型/数字实体隔离；`tool_monitor` 输出 Schema 修复与租户隔离；管理员 UI XSS/默认 Key 清理；隔离体检/Prometheus/探针指标；PG 缺列与工具名扩宽。
+3. 版本升至 0.3.0-alpha；L1 脚本适配租户工作区目录（`workspace/tenants/<tenant_id>`），否则内置写文件检查会误判未落盘。
+
+### 8.5 发布前复核
+
+合入文档后重新执行：
+
+```powershell
+.\.gwenv\Scripts\python.exe -m pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing
+.\.gwenv\Scripts\python.exe scripts\check_coverage.py --json coverage.json
+.\.gwenv\Scripts\python.exe -m ruff check gateway tests scripts
+.\.gwenv\Scripts\python.exe -m bandit -c pyproject.toml -q -r gateway -ll
+.\.gwenv\Scripts\python.exe -m pip_audit -r requirements.txt --progress-spinner off
+.\.gwenv\Scripts\python.exe scripts\smoke_check.py
+.\.gwenv\Scripts\python.exe scripts\check_release.py
+```
+
+（结果以提交后的运行与 GitHub Actions 为准；见最终提交记录与仓库 Actions 页面。）
+
+### 8.6 仍未验证 / 未闭环（不得写成已通过）
+
+| 项 | 状态 / 原因 |
+|---|---|
+| 真实模型供应商账单金额 | L1 校验 usage×配置单价=网关记账；未读取 DeepSeek 实际账单，表中金额不是发票金额 |
+| 公网 httpbin 302 | 本网络访问返回 403；本地 302 只是故障注入补充，不冒充 httpbin 成功 |
+| 真实 Ollama 白名单放行 | 本机未安装/未配置 Ollama |
+| 真实 PostgreSQL 升级/读写 | 迁移列已补齐并扩宽工具名；本机无 PG 服务，未实跑 |
+| 官方 Redis Server | 使用 Memurai Developer 4.1.2（Redis 7.2.5 API 兼容），不是官方 Redis |
+| Docker 实际构建、Helm 集群安装、生产流量、独立安全审计 | 本机/本轮未执行 |
+| 多副本状态 | profiles/路由版本（共享 DB）、句柄（kv_store）、Redis 限流与共享 DB 配额已覆盖；语义缓存索引、tool_monitor、内存限流桶、熔断统计等仍为单进程；未做跨主机部署 |
+| A2A 长链/任务挂起恢复 | 仍未接主链路，不作为已生效能力 |
+| 工具级幂等 / 并发幂等 | 非流 Idempotency-Key 的并发占位、流式幂等、工具写操作幂等未实现（本轮仅配额原子更新、令牌/工单原子消费） |
+| HTTP MCP 完整 Streamable HTTP 会话/SSE | 本轮仅补 tools/list 分页与空列表保护，未实现 initialize+Mcp-Session-Id+SSE 解析 |
+| stdio MCP 长连接池 | 每次调用仍冷启动进程；并发上限/有状态服务支持未实现 |
+| 外部 MCP 写工具 diff 预览 | 官方 filesystem 不提供 preview；审批卡无 diff，以确认前后真实文件内容/哈希/官方工具回读为正证 |
+| 工具执行器错误/上游 isError 的审计计费语义 | 未实现工具仍可能返回 200 并被记为 allow（演示工具已默认拒绝）；未完整收口 |
+| 租户管理员读范围 | 写接口默认拒绝；租户/应用/Agent/工单已按租户过滤，但账单/审计导出、部分仪表盘仍未完整过滤 |
+| license/integrity 运行期随机退出与商业授权清理 | 需产品/授权决策，本轮未移除；`license.py`、`integrity.py` 仍保留原有机制 |
+| `datetime.utcnow` 警告 | 仍大量存在，未全量迁移到 timezone-aware |
+
+复现 L1（不要把 Key 写入仓库；只从当前进程环境变量读取）：
+
+```powershell
+$env:MODEL_API_KEY = "<real key>"; $env:MODEL_BASE_URL = "https://api.deepseek.com/v1"
+$env:MODEL_NAME = "deepseek-chat"; $env:MODEL_PROVIDER = "deepseek"
+$env:MODEL_COST_INPUT = "0.001"; $env:MODEL_COST_OUTPUT = "0.002"   # 金额/1000 tokens
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"
+$env:UVX_COMMAND = "C:/path/to/uvx.exe"; $env:NPX_COMMAND = "C:/path/to/npx.cmd"
+.\.gwenv\Scripts\python.exe scripts\live_verify.py --only all
+```

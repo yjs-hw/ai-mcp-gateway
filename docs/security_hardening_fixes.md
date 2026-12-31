@@ -83,3 +83,11 @@ python -m gateway.security.integrity --generate  # 重新生成完整性基线
 - stdio MCP 子进程不再隐式继承宿主敏感环境变量，需要的变量必须在服务配置的 `env` 中显式提供。
 - 个人工作区按租户分目录，旧全局 `workspace/` 文件不会自动迁移到租户目录；如需平滑升级应增加迁移脚本（本次未实现）。
 - 非开发模式不再接受公开默认审计员 Key；升级后应读取启动生成的 `admin_auditor_key.txt` 或显式配置 `ADMIN_AUDITOR_KEY`。
+
+## 2026-12-31 合入主仓库与第三轮补完
+
+> 本副本的第一/二批修复已合入主仓库（版本 **0.3.0-alpha**，提交 `b69d158`），并在合入后继续修复了审查残留、补齐负向测试、用真实 DeepSeek Key 重跑 L1。
+>
+> 新的行为变化：确认令牌额外绑定 app/agent，并在确认前重跑 desc_pin/Schema/策略/涉密/工具绑定；复核工单绑定 tenant_id/action 并原子核销；新 Agent 必填 tenant_id；`tenant_admin` 写接口默认全部拒绝；`/admin/config` 需写权限；心跳需 Agent 凭证或管理员鉴权；审计员/租户管理员列表不返回明文 Key；个人工作区按租户分目录；L1 脚本已适配该目录；管理员界面移除固定默认 Key 与演示角色按钮；`tool_monitor` 仅以显式输出 Schema 判断字段漂移；`keyctl rotate` 无 `--apply` 不再更换任何密钥文件。
+>
+> 当前 L0/L1 数据与仍未验证项见 `docs/quality_baseline.md` 第八节、`docs/security_hardening_round3.md` 与 `docs/live_verify_report.md`（commit `b69d158`：43 pass / 0 fail / 2 blocked）。本节之前的内容是 2026-12-29 修复副本的历史记录，其中“原仓库未改动”“722 passed”“L1 未重跑”等表述以第八节和最新报告为准。

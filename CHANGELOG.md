@@ -4,6 +4,69 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/) for public releases; the first public
 preview is an alpha and may change behavior between alpha releases.
 
+## [0.3.0-alpha] - 2026-12-31
+
+Security hardening from the 2026-12-29 defect register plus the first complete
+live L1 run with a real model provider.
+
+### Added
+
+- Live verification now uses a real DeepSeek API key in an isolated run: scenario
+  1 (13 records), scenario 2 (15), scenario 4 (9) all pass; overall is 43 pass,
+  0 fail, 2 blocked of 45 (httpbin 403 and Ollama not installed).
+- Real connection-time SSRF IP pinning (`gateway/security/pinned_http.py`) for
+  model, embedding, HTTP MCP, RSS and admin probes; recursive JSON Schema
+  parameter validation; MCP tools/list pagination and empty-list protection;
+  async DB offload for MCP tool-governance hot paths; handles and
+  `semantic_inject` wired into `/v1/tools/call`; profiles/routes refreshed
+  across workers through shared DB versions.
+- Round-3 regression suite `tests/test_security_hardening_round3.py` (16 tests)
+  plus the 22 tests from the first/second hardening rounds.
+
+### Security
+
+- Streaming classified-mode gate and output policy (placeholder restore,
+  cross-chunk masking, output injection scan) now match the non-stream path.
+- Confirmation tokens bind tenant/app/agent, are atomically consumed, and
+  desc-pin, parameter schema, policy, classified and agent-bound-tool checks
+  are re-run before execution; approval tickets validate action/tenant and use
+  atomic one-time redemption.
+- Agent identity claims (`X-Agent-Id`) require a matching credential; disabled
+  tenants/agents are rejected; new agents must bind an enabled tenant.
+- Administrators: auditor/tenant-admin secrets are masked; tenant-admin writes
+  are denied by default; heartbeat requires agent/admin auth; `/admin/config`
+  requires write permission; auditor key is random, unprinted and ignored by
+  git; Windows key files use ACL restriction; SSRF errors no longer echo URLs
+  or IPs.
+- Key rotation: `keyctl rotate` is a true dry-run without `--apply`, preflights
+  all ciphertexts, aborts on undecryptable rows and rolls back failed batches;
+  signature verification happens before atomic nonce reservation.
+- Additional output masks (Bearer, AWS keys, api_key fields, DB URLs, PEM),
+  per-tenant rate-limit buckets and trusted user identity, dual task+session
+  budgets with TTL, consecutive fingerprint detection, scheduler/circuit fixes,
+  semantic-cache model/entity isolation, and admin UI XSS/default-key cleanup.
+
+### Changed
+
+- Personal workspaces now live under `workspace/tenants/<tenant_id>/`; existing
+  global workspace files are not migrated automatically.
+- `tenant_admin` is effectively read-only until tenant-scoped write APIs exist;
+  admin UI no longer offers demo master/auditor keys.
+- L1 report regenerated at commit `b69d158`; `docs/quality_baseline.md` section
+  8 records L0/L1 truth and remaining limitations.
+
+### Remaining / not verified
+
+- Public httpbin 302 (403 from this network), real Ollama allowlist, real
+  PostgreSQL upgrade, official Redis (Memurai used), Docker/Helm, production
+  traffic and independent security audit.
+- Full multi-replica state migration, A2A/task suspension, tool-level and
+  concurrent idempotency, full Streamable HTTP MCP sessions/SSE, stdio process
+  pooling, external MCP write diff preview, and complete tenant-admin read
+  scoping remain open; see `docs/security_hardening_round3.md`.
+- Provider invoice amount is not read automatically; L1 checks gateway
+  bookkeeping against provider usage times the configured test price.
+
 ## [0.2.0-alpha] - 2026-12-28
 
 Real-verification overhaul: the project now separates offline regression from

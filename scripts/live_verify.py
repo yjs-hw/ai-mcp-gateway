@@ -1933,7 +1933,27 @@ def _run_builtin_write_approval(
     rt: Runtime, gw: lv.GatewayInstance, tenant_key: str, env: lv.GatewayEnv, emit: Any
 ) -> None:
     """Builtin write_text_file: real preview diff, human confirmation, real file change."""
-    target = env.workspace / "notes" / "live_verify_approval.txt"
+    # v0.3：个人工作区按租户隔离为 workspace/tenants/<tenant_id>/；从隔离库解析当前租户目录
+    import hashlib as _hashlib
+    import re as _re
+    import sqlite3 as _sqlite3
+
+    tenant_root = env.workspace
+    try:
+        digest = _hashlib.sha256(("gw-lookup:" + tenant_key).encode("utf-8")).hexdigest()
+        _conn = _sqlite3.connect(str(env.db_path))
+        try:
+            _row = _conn.execute(
+                "SELECT id FROM tenants WHERE api_key_hash=?", (digest,)
+            ).fetchone()
+        finally:
+            _conn.close()
+        if _row and _row[0]:
+            safe_id = _re.sub(r"[^A-Za-z0-9_.-]", "_", str(_row[0]))[:64] or "tenant"
+            tenant_root = env.workspace / "tenants" / safe_id
+    except Exception:  # noqa: BLE001 - 回退旧工作区布局（若未来变更目录结构）
+        tenant_root = env.workspace
+    target = tenant_root / "notes" / "live_verify_approval.txt"
     initial = "line one\nline two\n"
     content = "approved-by-human\n"
     target.parent.mkdir(parents=True, exist_ok=True)
