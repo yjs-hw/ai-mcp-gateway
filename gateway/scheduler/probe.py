@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.adapters import get_adapter
 from gateway.adapters.base import AdapterError
 from gateway.config import settings
@@ -66,7 +66,7 @@ async def probe_channel(db: Session, channel: ModelChannel) -> dict:
         update_observations(channel, False, latency)
         probe_metrics.record(channel.provider, False, latency)
     record_latency(channel.id, latency)
-    channel.last_probe_at = datetime.utcnow()
+    channel.last_probe_at = utcnow()
     channel.last_probe_ok = bool(ok)
     try:
         db.commit()

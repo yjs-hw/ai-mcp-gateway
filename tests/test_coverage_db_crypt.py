@@ -1,5 +1,6 @@
-"""L0 离线回归：gateway.security.db_crypt 文件级 XOR 混淆与 AES-GCM 停机封装。
+"""L0 离线回归：gateway.security.db_crypt 的 SQLCipher 探测与 AES-GCM 停机封装。
 
+D3 清理后本模块不再有 XOR 文件混淆或伪 SQLCipher connect_args API；
 所有文件都在 tmp_path 下创建，密钥通过显式参数或 monkeypatch 环境变量注入；
 不读写真实数据库、真实主密钥或外部服务。
 """
@@ -7,146 +8,35 @@ import hashlib
 import sys
 import types
 
-import pytest
-
 from gateway.security import db_crypt
 
 SEAL_ENV = "GATEWAY_DB_SEAL_KEY"
-XOR_ENV = "GATEWAY_DB_XOR_KEY"
-SQLCIPHER_ENV = "GATEWAY_DB_SQLCIPHER_KEY"
 
 
-@pytest.fixture(autouse=True)
-def _clean_db_crypt_env(monkeypatch):
-    for name in (SEAL_ENV, XOR_ENV, SQLCIPHER_ENV):
-        monkeypatch.delenv(name, raising=False)
+def _block_sqlcipher(monkeypatch):
+    for name in ("sqlcipher3", "pysqlcipher3", "pysqlcipher3.dbapi2"):
+        monkeypatch.setitem(sys.modules, name, None)
 
 
-def test_xor_bytes_roundtrip_and_empty_key_is_identity():
-    data = b"SQLite format 3\x00secret" * 4
-
-    assert db_crypt._xor_bytes(data, b"") == data
-    once = db_crypt._xor_bytes(data, b"k1")
-    assert once != data
-    assert db_crypt._xor_bytes(once, b"k1") == data
-
-    key = "密钥".encode()
-    assert db_crypt._xor_bytes(db_crypt._xor_bytes(data, key), key) == data
-
-
-def test_load_key_strips_environment_value(monkeypatch):
-    assert db_crypt._load_key() is None
-    monkeypatch.setenv(XOR_ENV, "   ")
-    assert db_crypt._load_key() is None
-    monkeypatch.setenv(XOR_ENV, "  db-xor-key  ")
-    assert db_crypt._load_key() == b"db-xor-key"
-
-
-@pytest.mark.parametrize(
-    ("url", "expected"),
-    [
-        ("", False),
-        (":memory:", False),
-        ("sqlite:///:memory:", False),
-        ("sqlite:///gateway.db", True),
-        ("gateway.db", True),
-    ],
-)
-def test_is_real_file_db(url, expected):
-    assert db_crypt._is_real_file_db(url) is expected
-
-
-def test_xor_obfuscate_file_rejects_missing_directory_and_missing_key(tmp_path):
-    missing = tmp_path / "missing.db"
-    folder = tmp_path / "folder"
-    folder.mkdir()
-    db = tmp_path / "plain.db"
-    db.write_bytes(b"confidential")
-
-    assert db_crypt.xor_obfuscate_file(missing, b"k") is False
-    assert db_crypt.xor_obfuscate_file(folder, b"k") is False
-    assert db_crypt.xor_obfuscate_file(db) is False
-    assert db.read_bytes() == b"confidential"
-
-
-def test_xor_obfuscate_and_deobfuscate_with_explicit_key(tmp_path):
-    db = tmp_path / "explicit.db"
-    db.write_bytes(b"SQLite format 3\x00" + b"secret-payload" * 20)
-    original = db.read_bytes()
-
-    assert db_crypt.xor_obfuscate_file(db, b"k-explicit") is True
-    assert db.read_bytes() != original
-    assert b"secret-payload" not in db.read_bytes()
-
-    assert db_crypt.xor_deobfuscate_file(db, b"k-explicit") is True
-    assert db.read_bytes() == original
-
-
-def test_xor_roundtrip_uses_stripped_environment_key_with_multibyte_chars(tmp_path, monkeypatch):
-    db = tmp_path / "env.db"
-    db.write_bytes(b"payload-123")
-    original = db.read_bytes()
-    monkeypatch.setenv(XOR_ENV, "  密钥key  ")
-
-    assert db_crypt.xor_obfuscate_file(db) is True
-    assert db.read_bytes() != original
-    assert db_crypt.xor_deobfuscate_file(db) is True
-    assert db.read_bytes() == original
-
-
-def test_maybe_apply_xor_skips_memory_empty_and_non_sqlite_urls(monkeypatch):
-    monkeypatch.setenv(XOR_ENV, "k")
-    for url in (
-        "",
-        ":memory:",
-        "sqlite:///:memory:",
-        "postgresql://user@host/db",
-    ):
-        assert db_crypt.maybe_apply_xor_to_database_url(url) is False
-
-
-def test_maybe_apply_xor_requires_key_and_then_obfuscates_sqlite_file(tmp_path, monkeypatch):
-    db = tmp_path / "real.db"
-    db.write_bytes(b"sqlite-content" * 10)
-    original = db.read_bytes()
-    url = "sqlite:///" + db.as_posix()
-
-    assert db_crypt.maybe_apply_xor_to_database_url(url) is False
-    assert db.read_bytes() == original
-
-    monkeypatch.setenv(XOR_ENV, "url-key")
-    assert db_crypt.maybe_apply_xor_to_database_url(url) is True
-    assert db.read_bytes() != original
-
-    assert db_crypt.xor_deobfuscate_file(db) is True
-    assert db.read_bytes() == original
-
-
-def test_has_sqlcipher_probes_optional_dependency(monkeypatch):
-    monkeypatch.setitem(sys.modules, "pysqlcipher3", types.ModuleType("pysqlcipher3"))
-    assert db_crypt.has_sqlcipher() is True
-
-    monkeypatch.setitem(sys.modules, "pysqlcipher3", None)
+def test_has_sqlcipher_probes_optional_dependencies(monkeypatch):
+    _block_sqlcipher(monkeypatch)
     assert db_crypt.has_sqlcipher() is False
 
+    # SQLAlchemy 的 sqlite+pysqlcipher 方言优先使用 sqlcipher3
+    monkeypatch.setitem(sys.modules, "sqlcipher3", types.ModuleType("sqlcipher3"))
+    assert db_crypt.has_sqlcipher() is True
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (None, {}),
-        ("", {}),
-        ("   ", {}),
-        ("  secret  ", {"key": "secret"}),
-        ("s3cr3t", {"key": "s3cr3t"}),
-    ],
-)
-def test_build_sqlcipher_connect_args(monkeypatch, value, expected):
-    if value is not None:
-        monkeypatch.setenv(SQLCIPHER_ENV, value)
-    assert db_crypt.build_sqlcipher_connect_args() == expected
+    # 没有 sqlcipher3 时回退到 pysqlcipher3.dbapi2
+    monkeypatch.setitem(sys.modules, "sqlcipher3", None)
+    pkg = types.ModuleType("pysqlcipher3")
+    pkg.dbapi2 = types.ModuleType("pysqlcipher3.dbapi2")
+    monkeypatch.setitem(sys.modules, "pysqlcipher3", pkg)
+    monkeypatch.setitem(sys.modules, "pysqlcipher3.dbapi2", pkg.dbapi2)
+    assert db_crypt.has_sqlcipher() is True
 
 
 def test_seal_key_requires_material_and_explicit_key_overrides_env(monkeypatch):
+    monkeypatch.delenv(SEAL_ENV, raising=False)
     assert db_crypt._seal_key() is None
     monkeypatch.setenv(SEAL_ENV, "   ")
     assert db_crypt._seal_key() is None
@@ -159,7 +49,8 @@ def test_seal_key_requires_material_and_explicit_key_overrides_env(monkeypatch):
     assert db_crypt._seal_key() == hashlib.sha256(b"env-key").digest()
 
 
-def test_seal_file_rejects_missing_directory_already_sealed_and_missing_key(tmp_path):
+def test_seal_file_rejects_missing_directory_already_sealed_and_missing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SEAL_ENV, raising=False)
     missing = tmp_path / "missing.db"
     folder = tmp_path / "folder"
     folder.mkdir()
@@ -225,7 +116,8 @@ def test_explicit_seal_key_overrides_environment_for_both_directions(tmp_path, m
     assert db.read_bytes() == original
 
 
-def test_unseal_file_rejects_missing_non_sealed_extension_and_missing_key(tmp_path):
+def test_unseal_file_rejects_missing_non_sealed_extension_and_missing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SEAL_ENV, raising=False)
     assert db_crypt.unseal_file(tmp_path / "missing.db.sealed", "k") is False
 
     plain = tmp_path / "plain.db"

@@ -1,7 +1,7 @@
 """L0 回归：2026-12-31 安全加固第三轮（确认令牌绑定/原子消费、签名 nonce、限流、语义缓存、工具监控等）。"""
 import asyncio
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +19,7 @@ from gateway.models import ApprovalTicket, ToolPolicy, ToolRegistry
 from gateway.security import output_policy, tool_monitor
 from gateway.security.signature import _sign, verify_request
 from gateway.store import MemoryBackend, kv_store
+from gateway.timeutil import utcnow
 
 
 def _session():
@@ -119,7 +120,7 @@ def test_approval_ticket_checks_action_and_tenant():
             id="tk-1", tool_name="danger", action="delete", tenant_id="tenant-a",
             params_hash=approvals.params_hash({"id": 1}), request_id="r1",
             status="approved", required=2, approvals="[]",
-            expires_at=datetime.utcnow() + timedelta(minutes=10),
+            expires_at=utcnow() + timedelta(minutes=10),
         ))
         db.commit()
         with pytest.raises(GatewayError) as exc:

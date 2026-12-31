@@ -239,32 +239,39 @@ DEFAULT_TOOL_SPECS: list[dict] = [
 ]
 
 
+def ensure_default_tools_in_session(db: Session) -> list[str]:
+    """在调用方会话中补齐缺失的真实内置工具（含策略与默认动作）。"""
+    added: list[str] = []
+    for spec in DEFAULT_TOOL_SPECS:
+        exists = (
+            db.query(ToolRegistry)
+            .filter(ToolRegistry.name == spec["name"])
+            .first()
+        )
+        if exists is not None:
+            continue
+        tool = ToolRegistry(
+            name=spec["name"], server="local",
+            description=spec["description"], risk_level=spec["risk_level"],
+            default_action=str(spec["policy"].get("allowed_actions", "query")).split(",")[0].strip(),
+            cost_per_call=spec.get("cost_per_call", 0.0),
+            is_demo=False,
+            input_schema=json.dumps(spec["schema"], ensure_ascii=False),
+        )
+        db.add(tool)
+        db.flush()
+        policy = dict(spec["policy"])
+        policy.setdefault("param_rules", json.dumps({}, ensure_ascii=False))
+        db.add(ToolPolicy(tool_id=tool.id, tenant_id=None, **policy))
+        added.append(spec["name"])
+    return added
+
+
 def ensure_default_tools() -> list[str]:
     """启动自愈：补齐缺失的真实内置工具（含策略），已有同名工具一律不动。"""
     db: Session = SessionLocal()
     try:
-        added: list[str] = []
-        for spec in DEFAULT_TOOL_SPECS:
-            exists = (
-                db.query(ToolRegistry)
-                .filter(ToolRegistry.name == spec["name"])
-                .first()
-            )
-            if exists is not None:
-                continue
-            tool = ToolRegistry(
-                name=spec["name"], server="local",
-                description=spec["description"], risk_level=spec["risk_level"],
-                cost_per_call=spec.get("cost_per_call", 0.0),
-                is_demo=False,
-                input_schema=json.dumps(spec["schema"], ensure_ascii=False),
-            )
-            db.add(tool)
-            db.flush()
-            policy = dict(spec["policy"])
-            policy.setdefault("param_rules", json.dumps({}, ensure_ascii=False))
-            db.add(ToolPolicy(tool_id=tool.id, tenant_id=None, **policy))
-            added.append(spec["name"])
+        added = ensure_default_tools_in_session(db)
         db.commit()
         return added
     finally:

@@ -3,8 +3,6 @@
 使用 tmp_path 下的真实 SQLite 文件与一次性租户/应用/智能体数据；
 不访问网络，不读写仓库里的 gateway.db 或真实密钥。
 """
-import sys
-
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -238,17 +236,6 @@ def test_tenant_migration_failure_rolls_back_and_still_authenticates(session, mo
     assert row.api_key == "plain-rollback-key"
     assert not row.api_key_hash
     assert row.secret == "rollback-secret"
-
-
-def test_authentication_survives_integrity_import_failure(session, monkeypatch):
-    tenant, _ = _add_tenant(
-        session, name="integrity-down", api_key="sk-integrity-down", secret=""
-    )
-    monkeypatch.setitem(sys.modules, "gateway.security.integrity", None)
-
-    got, _ = auth.authenticate(session, "sk-integrity-down")
-
-    assert got.id == tenant.id
 
 
 def test_app_key_must_belong_to_tenant(session):

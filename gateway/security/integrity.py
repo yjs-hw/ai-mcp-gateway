@@ -1,27 +1,32 @@
-"""核心文件碎片化完整性校验。
+"""可选的启动期完整性自检（仅告警；不是 DRM、授权或防篡改产品）。
 
-启动时对核心文件计算 SHA256，与内置基线 baseline.json 比对。
-分散校验点：authenticate() / policy_engine 决策 / scheduler.select() 处
-用轻量计数器 + 随机采样触发，避免每次请求全量算哈希拖慢性能。
+MIT 开源版本明确不包含商业授权校验、机器码绑定、运行时随机自毁或任何
+DRM/防篡改强制机制。本模块只在应用启动时（``gateway.main.on_startup``）
+运行一次只读检查：对 ``CORE_FILES`` 计算 SHA-256，与
+``gateway/security/baseline.json`` 中记录的哈希比对；不一致时由启动代码
+记录一条 warning，仅此而已。
 
-校验失败：生产模式 random.uniform(0,3) 秒延迟后 os._exit(1)；
-dev 模式（非 Windows / GATEWAY_DEV_BYPASS=1）只打日志不退出。
+行为约定（有意保持“软”约束）：
+  - 不在请求路径采样，不加锁、不延迟、不强制终止进程、不拒绝启动；
+  - 用户可以自由修改源码；告警只提示“核心文件相对基线有改动”，
+    重新生成基线即可消除：``python -m gateway.security.integrity --generate``；
+  - 基线缺失/损坏或文件读取失败时跳过检查并返回 ``(True, [])``，
+    新克隆或本地裁剪过的源码树也能正常启动。
+
+这不是安全边界：能改源码的人同样能改 baseline.json。真正需要防篡改的部署
+应依赖代码签名、只读镜像、文件完整性监控等外部机制。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-import os
-import random
-import time
 from pathlib import Path
-
-from gateway.security.machine_id import is_dev_mode
 
 logger = logging.getLogger(__name__)
 
-# 核心受保护文件（相对工程根）
+# 参与启动自检的核心源码文件（相对工程根）。
+# 仅为开发期“核心文件是否有改动”的提示，不是安全边界；已移除商业授权/机器码模块。
 CORE_FILES: list[str] = [
     "gateway/main.py",
     "gateway/pipeline.py",
@@ -33,18 +38,9 @@ CORE_FILES: list[str] = [
     "gateway/security/policy_engine.py",
     "gateway/security/signature.py",
     "gateway/security/ssrf.py",
-    "gateway/security/machine_id.py",
-    "gateway/security/license.py",
     "gateway/security/integrity.py",
     "gateway/scheduler/scheduler.py",
 ]
-
-# 采样率：每 N 次调用触发一次全量校验；同时按 RANDOM_SAMPLE 概率随机触发
-SAMPLE_EVERY_N = 200
-RANDOM_SAMPLE = 0.01  # 1%
-
-_counter = 0
-_counter_lock_seeded = False
 
 
 def _project_root() -> Path:
@@ -80,13 +76,18 @@ def load_baseline() -> dict[str, str]:
     if not bp.exists():
         return {}
     try:
-        return json.loads(bp.read_text(encoding="utf-8"))
+        data = json.loads(bp.read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
         logger.warning("[integrity] baseline 读取失败: %s", e)
         return {}
+    if not isinstance(data, dict):
+        logger.warning("[integrity] baseline 格式无效，已忽略")
+        return {}
+    return {str(k): str(v) for k, v in data.items()}
 
 
 def write_baseline(hashes: dict[str, str] | None = None) -> Path:
+    """写入基线文件（显式调用才会写盘；启动自检从不自动改写）。"""
     hashes = hashes or compute_current_hashes()
     bp = _baseline_path()
     bp.write_text(json.dumps(hashes, indent=2, sort_keys=True), encoding="utf-8")
@@ -94,15 +95,20 @@ def write_baseline(hashes: dict[str, str] | None = None) -> Path:
 
 
 def verify_integrity() -> tuple[bool, list[str]]:
-    """比对当前哈希与基线。返回 (ok, mismatches)。"""
+    """只读比对当前哈希与基线，返回 ``(ok, mismatches)``。
+
+    仅做提示：不写基线、不退出、不抛异常。基线缺失或读取失败时返回
+    ``(True, [])``；有差异时由调用方（启动流程）决定如何告警。
+    """
     baseline = load_baseline()
     if not baseline:
-        # 无基线：dev 模式自动写入基线；生产模式下视为通过（首次启动）
-        if is_dev_mode():
-            write_baseline()
-            logger.info("[integrity] dev 模式自动生成完整性基线")
+        logger.info("[integrity] 未找到基线，跳过启动期完整性自检")
         return True, []
-    current = compute_current_hashes()
+    try:
+        current = compute_current_hashes()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[integrity] 自检计算失败，已跳过: %s", e)
+        return True, []
     mismatches = []
     for rel, expected in baseline.items():
         actual = current.get(rel, "<missing>")
@@ -111,41 +117,10 @@ def verify_integrity() -> tuple[bool, list[str]]:
     return (len(mismatches) == 0), mismatches
 
 
-def _on_integrity_failure(reason: list[str]) -> None:
-    logger.error("[integrity] 完整性校验失败: %s", reason)
-    if is_dev_mode():
-        logger.warning("[integrity] dev 模式：仅记录日志，不退出")
-        return
-    # 生产：随机延迟后静默退出，增加逆向难度
-    time.sleep(random.uniform(0, 3))
-    os._exit(1)
-
-
-def scattered_check(tag: str = "") -> None:
-    """分散校验点：由计数器 + 随机采样触发；dev 模式只在计数器到点时 log。
-
-    在 authenticate() / policy_engine 决策 / scheduler.select() 中调用。
-    该函数本身不抛异常、不阻塞业务路径。
-    """
-    global _counter
-    _counter += 1
-    trigger = (_counter % SAMPLE_EVERY_N == 0) or (random.random() < RANDOM_SAMPLE)
-    if not trigger:
-        return
-    try:
-        ok, mismatches = verify_integrity()
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[integrity] check error @%s: %s", tag, e)
-        return
-    if not ok:
-        _on_integrity_failure([f"@{tag}"] + mismatches)
-    else:
-        logger.debug("[integrity] ok @%s", tag)
-
-
 if __name__ == "__main__":
     # 手动生成基线：python -m gateway.security.integrity --generate
     import sys
+
     if "--generate" in sys.argv:
         p = write_baseline()
         print(f"baseline written to {p}")

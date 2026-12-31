@@ -1,4 +1,8 @@
-"""纵深式 API 安全防护体系。"""
+"""纵深式 API 安全防护体系。
+
+MIT 开源版不包含商业授权校验、机器码绑定或运行时自毁（DRM）机制；
+完整性自检仅是启动期的可选告警，见 ``gateway.security.integrity``。
+"""
 from gateway.security.auth import authenticate
 from gateway.security.signature import verify_request
 from gateway.security.desensitize import desensitize_payload
@@ -9,25 +13,14 @@ __all__ = [
     "verify_request",
     "desensitize_payload",
     "record_audit",
-    "get_machine_id",
-    "verify_license",
     "verify_integrity",
-    "scattered_check",
 ]
 
 
-def __getattr__(name):
-    """按需导出授权/机器码/完整性接口，避免循环依赖与启动开销。"""
-    if name == "get_machine_id":
-        from gateway.security.machine_id import get_machine_id
-        return get_machine_id
-    if name == "verify_license":
-        from gateway.security.license import verify_license
-        return verify_license
+def __getattr__(name: str):
+    """按需导出完整性自检入口，避免 ``python -m gateway.security.integrity`` 的导入告警。"""
     if name == "verify_integrity":
         from gateway.security.integrity import verify_integrity
+
         return verify_integrity
-    if name == "scattered_check":
-        from gateway.security.integrity import scattered_check
-        return scattered_check
     raise AttributeError(name)

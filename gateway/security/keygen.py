@@ -27,7 +27,7 @@ DEFAULT_AUDITOR_KEY = "gw-admin-auditor-key"
 def is_dev_mode() -> bool:
     """管理员密钥生成是否跳过：只认显式 GATEWAY_DEV_BYPASS=1。
 
-    注意：不复用 machine_id.is_dev_mode（非 Windows 自动为开发模式），
+    注意：只认显式环境变量，不按操作系统平台自动判定开发模式，
     否则 Docker / Linux 部署会静默沿用默认口令。
     """
     return os.environ.get("GATEWAY_DEV_BYPASS", "").strip() in ("1", "true", "True")

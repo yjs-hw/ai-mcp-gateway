@@ -1,6 +1,6 @@
-# 质量基线与真实验收记录（0.2.0-alpha → 0.3.1-alpha）
+# 质量基线与真实验收记录（0.2.0-alpha → 0.3.2-alpha）
 
-> **最新结论见第九节（0.3.1-alpha，2026-12-31）：L0 740 passed；L1 44 pass / 0 fail / 1 blocked（真实 Ollama 已补验通过）；PostgreSQL 16.16 实库升级、官方 Redis 7 与 Docker 构建 CI 通过。** 第一至八节为历史记录（0.2.0-alpha、2026-12-29 加固副本与 0.3.0-alpha），不代表当前版本。
+> **最新结论见第十节（0.3.2-alpha，2026-12-31）：L0 755 passed；L1 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total；S5-01～S5-04 真实模型旁路回归全部通过；真实通道接入向导闭环、并发/流式/工具幂等、MIT 许可/完整性清理完成；官方 Redis 7 跨进程检查已加入 CI。** 第一至九节为历史记录（0.2.0-alpha、加固副本、0.3.0-alpha、0.3.1-alpha），不代表当前版本。
 
 - 日期：2026-12-28
 - 范围：`main` 分支（`a80efbe` 及后续文档提交），对应版本 `0.2.0-alpha`
@@ -423,3 +423,119 @@ helm template ai-gateway deploy/helm/ai-gateway -f deploy/helm/ai-gateway/values
 ```
 
 L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额外设置 `OLLAMA_BASE_URL=http://localhost:11434/v1`、`OLLAMA_MODEL=qwen2:0.5b`。L1 的真实 Key 只从当前进程环境变量读取，不写入仓库、报告或聊天。PostgreSQL/Helm/Ollama 便携环境、临时密钥文件、GitHub 部署密钥与本地测试服务均不属于交付物；本轮验证后已停止并清理敏感临时文件。
+
+---
+
+## 十、2026-12-31 真实通道接入向导、并发幂等、MIT 清理与 S5 真实验收（0.3.2-alpha，当前版本）
+
+### 10.1 结论
+
+- 版本：**0.3.2-alpha**，代码提交见标签 `v0.3.2-alpha`（发布提交）；GitHub Actions 新 run 见 10.5。
+- L0：**755 passed**，总覆盖率 **78.43%**（8928/11384），security **88.97%**（1557/1750），mcp（含 `mcp_bridge.py`）**80.90%**（1419/1754），三项门槛全部 PASS；Ruff、Bandit（中/高危 0）、`pip-audit`、离线冒烟、发布门禁待最终复跑（见 10.3）。
+- L1 全量（`--only all`，非 strict）：**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial**；场景 1（13/13）、场景 2（15/15）、场景 4（9/9）、**场景 5（4/4）全部 pass**；场景 3 为 partial（7/8），仅公网 `httpbin.org` 302 一项 blocked。
+- 真实模型接入向导：`scripts/verify_onboarding.py` 在全新数据库 + 真实 DeepSeek API 上通过：通道先以禁用草稿创建 → `/admin/onboarding/test` 真实调用上游成功 → 通道启用 → 执行返回的 snippet 调 `/v1/tools/call` 返回 HTTP 200；demo 路径被 400 拒绝。
+- 幂等与工具监控：并发/流式/工具级幂等已实现并有 5 项真实本地 HTTP + 上游回归；`tool_monitor` critical 画像在执行前以 `403 tool_quarantined` 阻断。
+- MIT 清理：商业授权/机器码模块与自毁逻辑已从主分支移除；启动完整性检查只读告警；基线覆盖 12 个核心文件。
+- 官方 Redis 7 跨进程检查：`scripts/verify_redis_replicas.py` 已加入 CI `infra` job；本地在 PostgreSQL 16 + Memurai 7.2.5（兼容）+ 共享 SQLite 上实测通过，官方 `redis:7` 证据以 GitHub Actions `infra` 日志为准。
+
+### 10.2 本轮代码变更与验收点
+
+| 任务书项 | 实现 | 验收证据 |
+|---|---|---|
+| B4 接入向导闭环 | `gateway/admin/routes.py` 的 `onboarding_generate/test` 改为真实通道草稿；真实内置工具；删除 demo 分支；`admin-web/index.html` 增加 provider/base_url/model/API Key；`docs/api_contract.md` 重写 | `tests/test_onboarding_real.py` 3 项通过；真实 DeepSeek 端到端 `scripts/verify_onboarding.py` 输出 `ok:true`、`channel_created_disabled:true`、`snippet_http_status:200` |
+| B6 工具监控 | critical 隔离画像未被 `is_quarantined` 拦截的漏洞修复：执行前检查并返回 403 + 审计 deny | `tests/test_idempotency_concurrency.py::test_tool_monitor_quarantine_blocks_before_execution`；S5 以外无真实模型依赖 |
+| B9 幂等/配额 | 非流、SSE 流式、工具调用三类幂等占位（`SET NX`）、并发 409、失败/取消释放、SSE 完整事件重放、工具审计只记一次 | `tests/test_idempotency_concurrency.py` 5 项通过；真实 S1-10/11 与 S5-03 通过 |
+| C5/D3 MIT 清理 | 删除 `license.py`/`machine_id.py`；`integrity.py` 只读启动告警；`db_crypt.py` 删除 XOR/错误 SQLCipher 示例；相关调用点与导出清理 | `tests/test_open_source_scope.py`、`test_coverage_integrity.py`、`test_coverage_db_crypt.py`；`python -m gateway.security.integrity` → ok（12 文件） |
+| D4 测试含金量/卫生 | `datetime.utcnow` 清理；`docs/real_data_test_plan.md` 入库；`scripts/live_verify.py` 拆分出 `live_verify_lib.py`（已有）与 `live_verify_s5.py`（本轮） | 全量 L0 755 passed；S5 真实 L1 通过 |
+| 第 4 批 S5 真实场景 | `scripts/live_verify_s5.py`：S5-01～S5-04，接入分组/报告/计数 | 真实 L1 S5 4/4 pass，S5 真实上游调用 7 次 |
+| 第 4 批官方 Redis 跨进程 | `scripts/verify_redis_replicas.py` + CI 步骤 | 本地 PostgreSQL 16 + Memurai 通过；CI `redis:7` 待新 run |
+
+### 10.3 L0 实测（Windows / Python 3.13.9）
+
+| 检查 | 结果 |
+|---|---|
+| `pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing` | **755 passed** |
+| 总覆盖率 | **78.43%**（8928/11384），门槛 ≥75% PASS |
+| security 覆盖率 | **88.97%**（1557/1750），门槛 ≥85% PASS |
+| mcp 覆盖率（`gateway/mcp/**` + `gateway/mcp_bridge.py`） | **80.90%**（1419/1754），门槛 ≥80% PASS |
+| Ruff | `ruff check gateway tests scripts` All checks passed |
+| Bandit | `bandit -c pyproject.toml -q -r gateway -ll` 退出码 0，中/高危 0 |
+| 依赖审计 | `pip-audit -r requirements.txt` 退出码 0，无已知漏洞 |
+| 离线冒烟 | `scripts/smoke_check.py` 通过，版本 `0.3.2-alpha` |
+| 完整性基线 | `python -m gateway.security.integrity` → ok，12 个核心文件 |
+| 发布门禁 | `scripts/check_release.py` 提交后复跑（见 10.5） |
+
+### 10.4 L1 实测（真实 DeepSeek、官方 MCP、真实 Memurai、真实 Ollama）
+
+- 报告：[`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)；本轮先在未提交工作区上跑出 48/0/1，提交后将在最终提交上复跑并回填 commit 与生成时间（见 10.5）。
+- 环境：Windows、Python 3.13.9、Node v26.15.1、uvx 0.14.0、DeepSeek `deepseek-chat`、Memurai Developer 4.1.2（Redis 7.2.5 API 兼容）、真实 Ollama v0.1.48（`qwen2:0.5b`，`OLLAMA_BASE_URL=http://localhost:11434/v1`）；L1 使用隔离 SQLite 与临时密钥。
+- 单价口径：`MODEL_COST_INPUT=0.001`、`MODEL_COST_OUTPUT=0.002`（每 1000 tokens）；只证明网关记账与供应商 usage × 配置单价一致，**不是供应商账单核对**。
+- 结果：S1 13/13、S2 15/15、S3 7/8、S4 9/9、S5 4/4；S5 真实上游调用 7 次（S5-01 1、S5-02 1、S5-03 3、S5-04 2）。
+- 关键真值：
+  - **S5-01**：classified 开启、真实通道 `max_level=public`，`X-Data-Class: secret` 非流与 `stream=true` 均 403 且审计 deny；public 低密级真实模型对照 200（usage 32/29，cost 0.00009）。`CLASSIFIED_BLOCK_EXTERNAL=False` 是有意设置，用于让公网真实模型对照/Agent 工具调用先通过通道准入；secret 的拒绝审计明确含“可承载密级不足”，与外联拦截区分。
+  - **S5-02**：租户 B 用租户 A 的 `confirm_token` 被 `400 invalid_confirm_token` 拒绝，A/B 工作区均无文件、A 工单保持 pending；真实模型经 `/v1/agents/run` 自主调用内置 `write_text_file`（`is_official_mcp=false`），两名独立管理员批准（同一人重复批准 409）后 `/v1/tools/confirm` 真实写入文件、工单 `used_at` 核销、重放被拒；usage 438/90，cost 0.000618。未声称验证“Agent 环内二次携带 `confirm_tokens` 自动确认”路径。
+  - **S5-03**：10 线程并发同 `Idempotency-Key`：恰好 1 个非幂等 200 winner，至少 1 个 409 `idempotency_in_progress`，其余为幂等重放且响应一致；租户新增非缓存审计 1 行、`/admin/billing` 非缓存 calls +1、tokens/cost 与 winner 一致、配额只扣一次；随后顺序真实调用 2 次触达 `quota_limit=100`，后续真实请求真实 429 `quota_exceeded`，无新审计、配额不变。未读取供应商账单/计数器（已在报告 `unverified` 注明）。
+  - **S5-04**：专用网关开启 `SEMANTIC_CACHE_ENABLED=True`（内置 n-gram 向量，未配外部嵌入）；订单 `20260101001` 首问真实 miss；同订单号仅标点差异的近似改写命中语义缓存（审计 cache_hit、tokens=0）；相似问句换订单 `20260101002` 必须 `X-Gateway-Cache=miss` 且真实调用上游（tokens 24/13、cost 0.000094）。
+  - **S1/S2/S4 回归**：真实模型非流 6 次、流式 1 次、缓存命中、幂等重放、低配额 429；官方 `mcp-server-fetch` 与 filesystem stdio、官方写工具确认落盘、内置 write_text_file diff、描述篡改 409、真实模型 Agent 自主调用官方 filesystem 读工具（2632/159 tokens，cost 0.00295，5621 ms）；`keyctl rotate --apply` 前后真实模型调用成功、双副本 Memurai 限流与共享配额 429；真实 Ollama 经 SSRF 白名单调用成功（16/2 tokens，cost 0）。
+  - **S3**：localtest.me / nip.io / 169.254.169.254 / 10.0.0.1 拒绝，本地真实 302 故障注入通过，localhost 白名单对照通过，真实 Ollama 通过；仅公网 httpbin 302 因上游对 loopback 重定向目标返回 403 而 blocked。
+- 报告脱敏检查：报告 JSON/MD 不含真实模型 Key、`sk-` 形态 token、Bearer 长 token 或临时运行路径；真实 Key 只在当前进程环境变量与临时隔离文件（已清理）中出现。
+
+### 10.5 独立真实验收与 CI 证据（待回填）
+
+- `scripts/verify_onboarding.py`：真实 DeepSeek `deepseek-chat`，耗时 760.5 ms（本轮代表性运行）；通道先禁用后启用、snippet 调用 HTTP 200。脚本修复了 Windows venv 重定向器子进程持有 SQLite 导致的临时目录清理竞态（按进程树终止 + 等待）。
+- `scripts/verify_redis_replicas.py` 本地干跑：PostgreSQL 16 + Memurai 7.2.5（兼容）与共享 SQLite 均通过；6 次交替请求全部 200、随后 A/B 各 429 `rate_limited`、Redis `ZCARD gwrl:global=6`、loopback mock（仅用于让准入请求返回 200，不作为模型证据）恰好 6 次调用；本地是 Memurai 而非官方 Redis，官方证据由 CI `redis:7` 产生。
+- 待回填：GitHub Actions 新 run 结论（含 `verify_redis_replicas.py` 的官方 Redis 7 日志）、提交哈希、L1 报告最终 commit/生成时间、strict 复跑结果、最终静态/冒烟/门禁命令输出。
+
+### 10.6 仍未验证 / 未闭环（不得写成已通过）
+
+| 项 | 状态 / 原因 |
+|---|---|
+| 公网可控 302→loopback 端点（S3-05） | `httpbin.org`、`httpbingo.org`、`httpbun.com` 对 loopback 重定向目标均返回 403；S3-05 blocked，本地 S3-06 故障注入与 S3-07 对照通过。需要自建/受控公网 302 端点才能转为 pass。 |
+| 供应商真实账单 | 未读取 DeepSeek 后台账单/发票；仅验证网关记账与 usage × 配置单价一致。 |
+| 官方 Redis 上的 L1 S4 | L1 场景 4 仍用 Memurai（Redis 7.2.5 兼容）；官方 Redis 7 由 CI `verify_redis_replicas.py` 验证跨进程限流（待新 run 确认）。 |
+| 全量 L1 跑在 PostgreSQL | L1 场景使用隔离 SQLite；PostgreSQL 另有升级/集成与跨进程限流验证。 |
+| Helm 集群实装 | 仅本地 `helm lint`/`template`；未连接 Kubernetes 集群。 |
+| Docker Compose 全栈 | CI 覆盖镜像构建 + 单容器 `/health`；未执行完整 compose 多服务。 |
+| 生产流量、独立安全审计、跨地域多副本 | 未执行；不得把 L0/局部 L1/CI 等同于生产安全或高可用。 |
+| 多副本全量状态 | profiles/路由版本（共享 DB）、句柄（kv_store）、Redis 限流、幂等占位已跨进程/共享存储；语义缓存索引、tool_monitor 画像、熔断统计、内存限流桶仍为单进程。 |
+| A2A 长链/任务挂起恢复、Streamable HTTP MCP 完整会话/SSE、stdio 连接池、外部 MCP 写 diff 预览、tenant_admin 完整读范围 | 仍未闭环；任务书允许降级为实验性并在 README/质量基线明确说明。 |
+| GitHub Issue/PR 证据链 | 仍待创建（需要 GitHub 会话或短期 PAT；不能打印/入库 Token）；当前代码与报告已准备好，可在授权后逐项建 Issue/PR 并关联关闭。 |
+
+### 10.7 复现命令
+
+```powershell
+# L0 + 覆盖率 + 静态检查（Windows 本地）
+.\.gwenv\Scripts\python.exe -m pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing
+.\.gwenv\Scripts\python.exe scripts\check_coverage.py --json coverage.json
+.\.gwenv\Scripts\python.exe -m ruff check gateway tests scripts
+.\.gwenv\Scripts\python.exe -m bandit -c pyproject.toml -q -r gateway -ll
+.\.gwenv\Scripts\python.exe -m pip_audit -r requirements.txt --progress-spinner off
+.\.gwenv\Scripts\python.exe scripts\smoke_check.py
+.\.gwenv\Scripts\python.exe scripts\check_release.py
+.\.gwenv\Scripts\python.exe -m gateway.security.integrity
+```
+
+```powershell
+# 真实通道接入向导（凭据只放环境变量，不写入文件/报告）
+$env:MODEL_API_KEY = "<from local secret store>"
+$env:MODEL_BASE_URL = "https://api.deepseek.com/v1"
+$env:MODEL_NAME = "deepseek-chat"
+.\.gwenv\Scripts\python.exe -B scripts\verify_onboarding.py
+```
+
+```powershell
+# 全量 L1（真实模型 + 官方 MCP + 真实 Redis 兼容服务 + Ollama）
+$env:REDIS_URL = "redis://127.0.0.1:6399/0"
+$env:OLLAMA_BASE_URL = "http://localhost:11434/v1"; $env:OLLAMA_MODEL = "qwen2:0.5b"
+.\.gwenv\Scripts\python.exe -B scripts\live_verify.py --only all
+# 核心组（注意：现有 strict 规则把“跳过组”也视为未完成，因此仅选部分组时也会非零退出）
+.\.gwenv\Scripts\python.exe -B scripts\live_verify.py --only all --strict
+```
+
+```powershell
+# 基础设施（CI 使用一次性 postgres:16 / redis:7 服务）
+.\.gwenv\Scripts\python.exe scripts\verify_infra.py
+.\.gwenv\Scripts\python.exe scripts\verify_redis_replicas.py
+```
+
+L1 真实 Key 只从当前进程环境变量读取，不写入仓库、报告或聊天。临时服务、便携工具、端口、临时密钥与 GitHub 部署密钥均不属于交付物；验证后应停止并清理。

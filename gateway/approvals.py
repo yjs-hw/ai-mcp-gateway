@@ -4,11 +4,12 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.config import settings
 from gateway.errors import GatewayError
 from gateway.models import ApprovalTicket
@@ -46,7 +47,7 @@ def create_ticket(
         status="pending",
         required=max(2, int(required)),
         approvals="[]",
-        expires_at=datetime.utcnow() + timedelta(minutes=_ttl_minutes()),
+        expires_at=utcnow() + timedelta(minutes=_ttl_minutes()),
     )
     db.add(ticket)
     db.commit()
@@ -66,7 +67,7 @@ def _save(ticket: ApprovalTicket, approvals: list[dict]) -> None:
 
 
 def _expired(ticket: ApprovalTicket) -> bool:
-    return bool(ticket.expires_at and datetime.utcnow() > ticket.expires_at)
+    return bool(ticket.expires_at and utcnow() > ticket.expires_at)
 
 
 def approve(
@@ -86,12 +87,12 @@ def approve(
     approvals.append({
         "approver": approver,
         "key_hash": key_hash,
-        "at": datetime.utcnow().isoformat(timespec="seconds"),
+        "at": utcnow().isoformat(timespec="seconds"),
     })
     _save(ticket, approvals)
     if len(approvals) >= ticket.required:
         ticket.status = "approved"
-        ticket.decided_at = datetime.utcnow()
+        ticket.decided_at = utcnow()
     db.commit()
     return ticket
 
@@ -101,10 +102,10 @@ def reject(db: Session, ticket_id: str, approver: str, note: str = "") -> Approv
     if ticket is None:
         raise GatewayError("复核工单不存在", 404, "approval_not_found")
     ticket.status = "rejected"
-    ticket.decided_at = datetime.utcnow()
+    ticket.decided_at = utcnow()
     approvals = _load(ticket)
     approvals.append({"approver": approver, "decision": "reject", "note": note,
-                      "at": datetime.utcnow().isoformat(timespec="seconds")})
+                      "at": utcnow().isoformat(timespec="seconds")})
     _save(ticket, approvals)
     db.commit()
     return ticket
@@ -148,7 +149,7 @@ def assert_approved(
     # 一次性消费：条件 UPDATE 原子核销，避免并发确认请求重复使用同一工单。
     from sqlalchemy import update
 
-    now = datetime.utcnow()
+    now = utcnow()
     result = db.execute(
         update(ApprovalTicket)
         .where(

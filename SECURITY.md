@@ -32,7 +32,7 @@ time for a fix and coordinated disclosure before publishing details.
   `GATEWAY_DEV_BYPASS=1` keeps the well-known development admin key and must
   **never** be used in production.
 - Protect `admin_key.txt`, `master_key.txt`, `master_key_history.txt`, `.env`,
-  databases, backups, exported audit files and the license tooling. Losing the
+  databases, backups and exported audit files. Losing the
   master key makes encrypted credentials unrecoverable; leaking it lets an
   attacker decrypt stored credentials.
 - Use separate tenant/app/agent credentials and the least privilege required.
@@ -54,8 +54,12 @@ time for a fix and coordinated disclosure before publishing details.
 - Web UI sessions/history are stored client-side where documented; Redis or
   PostgreSQL persistence, external model providers and MCP servers are the
   deployer's responsibility to secure.
-- The license-signing private key and signing tooling are intentionally not part
-  of this repository and must never be committed or shipped in source packages.
+- This is an MIT-licensed open-source gateway: it performs no commercial license
+  activation, machine binding or runtime self-termination. The integrity check in
+  `gateway/security/integrity.py` runs at most once at startup and only logs an
+  advisory warning; it is not an anti-tamper or DRM boundary. Any private
+  license-signing material is intentionally not part of this repository and must
+  never be committed or shipped in source packages.
 
 ## Release checklist (maintainers)
 

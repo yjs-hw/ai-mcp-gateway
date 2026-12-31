@@ -4,6 +4,97 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/) for public releases; the first public
 preview is an alpha and may change behavior between alpha releases.
 
+## [0.3.2-alpha] - 2026-12-31
+
+Real-channel onboarding, concurrency-safe idempotency, MIT cleanup and S5
+real-model live verification.
+
+### Added
+
+- Real-channel onboarding: `POST /admin/onboarding/generate` now creates a
+  **disabled** real `ModelChannel` from the submitted provider/model/api_key,
+  binds the Agent to real built-in tools only, and returns a snippet using the
+  current host/port and a real tenant key. The demo-upstream path is rejected
+  (`400 onboarding_demo_removed`). `POST /admin/onboarding/test` performs a real
+  upstream call and enables the channel only on success.
+- `scripts/verify_onboarding.py`: fresh-database real-key acceptance (draft
+  channel disabled → real upstream test → channel enabled → returned snippet
+  returns HTTP 200). Credentials come only from process environment.
+- `tests/test_onboarding_real.py` (3 tests, real local HTTP upstream) and an
+  updated admin-console wizard with provider/base URL/model/API-key fields.
+- Concurrency-safe idempotency for non-stream chat, SSE streaming and tool
+  calls: processing placeholder with `SET NX`, HTTP `409
+  idempotency_in_progress` for concurrent duplicates, full SSE event replay
+  for streams, tool-level idempotency keyed by tenant/app/Agent/action/body
+  digest, and placeholder release on failure/cancellation.
+- Pre-execution `tool_monitor` quarantine: a critical runtime-drift profile
+  rejects further calls with `403 tool_quarantined` and an audit deny until
+  the quarantine TTL expires (TTL probe allowed).
+- Scenario 5 (S5-01…S5-04) real-model L1 checks in `scripts/live_verify.py`,
+  extracted into `scripts/live_verify_s5.py`: classified non-stream/stream 403
+  + low-level control; cross-tenant confirm-token rejection + real-model Agent
+  dual approval writing a real file and consuming the ticket; ten concurrent
+  same-key real requests with one upstream call/billing plus token quota 429;
+  semantic-cache numeric-entity isolation. `--only s5` and report counts added.
+- `scripts/verify_redis_replicas.py` and CI `infra` step: two real gateway
+  processes share official Redis 7 (CI) / Memurai (local), six alternating
+  requests pass, then both processes return real 429 and Redis `ZCARD` stays
+  at 6. Local dry runs passed on PostgreSQL 16 + Memurai 7.2.5-compatible and
+  on shared SQLite.
+- `docs/real_data_test_plan.md`: the real-data test plan moved into the repo.
+- `gateway/timeutil.py`: `utcnow()` helper returning naive UTC for the existing
+  database schema.
+
+### Changed
+
+- Replaced deprecated `datetime.utcnow()` with `utcnow()` across gateway
+  modules and tests.
+- `gateway/mcp/server.py` now derives `SERVER_INFO["version"]` from
+  `gateway.__version__` instead of a hard-coded string.
+- `tests/test_distributed_tasks.py`, `test_tasks.py`,
+  `test_security_hardening_fixes.py` and `test_security_hardening_round3.py`
+  use `utcnow()`.
+- L1 report isolation metadata now records
+  `semantic_cache_disabled_by_default: true` and
+  `semantic_cache_enabled_in: ["5 (S5-04 only)"]`; `summary` adds
+  `s5_real_upstream_model_calls` and `s5_checks`.
+
+### Removed / Security
+
+- Removed commercial-license verification and hardware machine-ID modules
+  (`gateway/security/license.py`, `machine_id.py`) and their references from
+  startup, `/health`, security exports and dead call sites. The MIT edition has
+  no license activation or machine binding.
+- `gateway/security/integrity.py` is now a read-only startup advisory check:
+  removed `scattered_check`, automatic exit/self-termination, random delays and
+  automatic baseline rewriting; baseline covers 12 core files.
+- `gateway/security/db_crypt.py`: removed the misleading XOR helpers and
+  `build_sqlcipher_connect_args`; kept AES-GCM file sealing and added accurate
+  SQLCipher driver detection plus real `PRAGMA key` /
+  `sqlite+pysqlcipher://` instructions.
+- Replaced the commercial-license test module with MIT-scope regression tests;
+  updated integrity/db-crypt/auth tests and removed obsolete expectations.
+
+### Verification
+
+- L0: **755 passed**; coverage total 78.43% (8928/11384), security 88.97%
+  (1557/1750), mcp 80.90% (1419/1754); Ruff, Bandit (medium/high 0),
+  pip-audit, offline smoke and release gate passed.
+- L1 full (`--only all`): **48 pass / 0 fail / 1 blocked / 0 not_verified /
+  49 total**, S1/S2/S4/S5 pass, S3 partial (only public `httpbin.org`
+  302-to-loopback provider 403 remains blocked). S5 real upstream calls: 7.
+- Real onboarding acceptance (DeepSeek `deepseek-chat`): passed end to end.
+
+### Still open
+
+- Public controllable 302-to-loopback endpoint for S3-05 (httpbin/httpbingo/
+  httpbun all return 403 for loopback redirects).
+- Helm cluster install, Docker Compose full stack, production traffic,
+  independent security audit, provider invoice reconciliation.
+- A2A long chains/task suspension, full multi-instance state migration,
+  Streamable HTTP MCP sessions/SSE, stdio process pooling, external MCP write
+  diff preview and complete tenant-admin read scoping.
+
 ## [0.3.1-alpha] - 2026-12-31
 
 PostgreSQL compatibility fix and real infrastructure verification.

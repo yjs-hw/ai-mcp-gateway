@@ -13,6 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from gateway.timeutil import utcnow
 from gateway.database import Base
 
 
@@ -37,7 +38,7 @@ class Tenant(Base):
     signature_required: Mapped[bool] = mapped_column(Boolean, default=False)
     desensitize_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     apps: Mapped[list["App"]] = relationship(
         back_populates="tenant", cascade="all, delete-orphan"
@@ -57,7 +58,7 @@ class App(Base):
     permissions: Mapped[str] = mapped_column(String(255), default="chat,embeddings,images,tools")
     rate_limit: Mapped[int] = mapped_column(Integer, default=120)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     tenant: Mapped[Tenant] = relationship(back_populates="apps")
 
@@ -106,7 +107,7 @@ class ModelChannel(Base):
     last_probe_ok: Mapped[bool] = mapped_column(Boolean, nullable=True)
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ToolRegistry(Base):
@@ -137,7 +138,7 @@ class ToolRegistry(Base):
     returns_task_handle: Mapped[bool] = mapped_column(Boolean, default=False)
     # v1.4：演示/示例工具标记（query_stock/create_order 等本地桩）。个人工作台默认隐藏。
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     policies: Mapped[list["ToolPolicy"]] = relationship(
         back_populates="tool", cascade="all, delete-orphan"
@@ -167,7 +168,7 @@ class ToolPolicy(Base):
     # tighten_only=自定义只能收紧；allow_relax_with_confirm=放宽需管理员二次确认
     strictness_mode: Mapped[str] = mapped_column(String(32), default="tighten_only")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     tool: Mapped[ToolRegistry] = relationship(back_populates="policies")
 
@@ -215,7 +216,7 @@ class AuditLog(Base):
     parent_task_id: Mapped[str] = mapped_column(String(64), nullable=True)
     result_type: Mapped[str] = mapped_column(String(16), nullable=True)  # complete | input_required
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class AdminUser(Base):
@@ -235,7 +236,7 @@ class AdminUser(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     last_login_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AgentRegistry(Base):
@@ -262,7 +263,7 @@ class AgentRegistry(Base):
     today_calls: Mapped[int] = mapped_column(Integer, default=0)
     # 绑定的已有工具名（JSON 数组字符串）
     bound_tools: Mapped[str] = mapped_column(Text, default="[]")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class PolicySnapshot(Base):
@@ -278,7 +279,7 @@ class PolicySnapshot(Base):
     action: Mapped[str] = mapped_column(String(16), default="apply")  # apply/rollback
     applied_tools: Mapped[str] = mapped_column(Text, default="[]")  # JSON 数组
     operator: Mapped[str] = mapped_column(String(64), default="admin")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class ProfileSnapshot(Base):
@@ -301,7 +302,7 @@ class ProfileSnapshot(Base):
     classified_after: Mapped[bool] = mapped_column(Boolean, nullable=True)
     source_rollback_id: Mapped[str] = mapped_column(String(64), default="")
     operator: Mapped[str] = mapped_column(String(64), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class TaskRecord(Base):
@@ -323,8 +324,8 @@ class TaskRecord(Base):
     wait_reason: Mapped[str] = mapped_column(String(255), nullable=True)  # 中断原因
     inflight: Mapped[int] = mapped_column(Integer, default=0)  # 该任务尚未终结的子调用数
     result_summary: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
 
@@ -338,7 +339,7 @@ class TaskEvent(Base):
     from_state: Mapped[str] = mapped_column(String(16))
     to_state: Mapped[str] = mapped_column(String(16))
     note: Mapped[str] = mapped_column(Text, nullable=True)
-    at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class SystemSetting(Base):
@@ -353,7 +354,7 @@ class SystemSetting(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+        DateTime, default=utcnow, onupdate=utcnow
     )
 
 
@@ -370,7 +371,7 @@ class AuditChainEntry(Base):
     prev_hash: Mapped[str] = mapped_column(String(64))
     link_hash: Mapped[str] = mapped_column(String(64))
     mac: Mapped[str] = mapped_column(String(64), default="")  # HMAC 防伪造
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ApprovalTicket(Base):
@@ -389,7 +390,7 @@ class ApprovalTicket(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/approved/rejected
     required: Mapped[int] = mapped_column(Integer, default=2)
     approvals: Mapped[str] = mapped_column(Text, default="[]")  # JSON: [{approver, key_hash, at}]
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     used_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)  # 一次性消费时间
@@ -406,7 +407,7 @@ class UserSession(Base):
     name: Mapped[str] = mapped_column(String(64), default="")
     role: Mapped[str] = mapped_column(String(16), default="admin")
     client_ip: Mapped[str] = mapped_column(String(64), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -430,7 +431,7 @@ class McpServer(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     tools_json: Mapped[str] = mapped_column(Text, default="[]")
     last_sync_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Feedback(Base):
@@ -444,4 +445,4 @@ class Feedback(Base):
     channel_id: Mapped[str] = mapped_column(String(32), nullable=True, index=True)
     rating: Mapped[int] = mapped_column(Integer, default=0)
     comment: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

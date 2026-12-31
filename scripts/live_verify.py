@@ -39,15 +39,18 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import live_verify_lib as lv  # noqa: E402
+import live_verify_s5 as _live_verify_s5  # noqa: E402
+from live_verify_s5 import S5_CHECKS, run_s5  # noqa: E402
 
-GROUPS = ("model", "mcp", "ssrf", "rotation", "redis")
+GROUPS = ("model", "mcp", "ssrf", "rotation", "redis", "s5")
 SCENARIO_GROUPS = {
     "1": {"model"},
     "2": {"mcp"},
     "3": {"ssrf"},
     "4": {"rotation", "redis"},
+    "5": {"s5"},
 }
-SCENARIO_ORDER = ("1", "2", "3", "4")
+SCENARIO_ORDER = ("1", "2", "3", "4", "5")
 COST_TOL = 2e-6
 PRICE_UNIT = "currency_per_1000_tokens"
 COST_FORMULA = "prompt_tokens/1000*cost_input + completion_tokens/1000*cost_output"
@@ -125,6 +128,7 @@ S4R_CHECKS: dict[str, str] = {
     "S4R-05": "quota_token_growth_via_real_model_call",
 }
 
+
 UNVERIFIED_SCOPE = [
     {
         "item": "真实生产流量",
@@ -137,6 +141,12 @@ UNVERIFIED_SCOPE = [
     {
         "item": "独立安全审计",
         "reason": "未进行第三方独立安全审计；L1 只覆盖本脚本列出的可观察行为。",
+    },
+    {
+        "item": "模型供应商侧账单/发票与供应商计数器",
+        "reason": "S5-03 的“同幂等键只执行一次上游”由网关审计非缓存行、/admin/billing 非缓存计数、"
+        "租户 quota_used 增量与响应体一致性证明；本脚本不读取模型供应商后台账单或计数器，"
+        "供应商实际扣费/发票不在 L1 验证范围内。",
     },
 ]
 
@@ -155,6 +165,8 @@ def parse_only(raw: Optional[str]) -> tuple[list[str], list[str]]:
             continue
         if name == "4":
             selected.update({"rotation", "redis"})
+        elif name == "5":
+            selected.add("s5")
         elif name == "all":
             selected.update(GROUPS)
         elif name in aliases:
@@ -163,7 +175,7 @@ def parse_only(raw: Optional[str]) -> tuple[list[str], list[str]]:
             selected.add(name)
         else:
             raise ValueError(
-                f"未知 --only 项：{name}；允许：1,2,3,4,model,mcp,ssrf,rotation,redis,all"
+                f"未知 --only 项：{name}；允许：1,2,3,4,5,model,mcp,ssrf,rotation,redis,s5,all"
             )
     if not selected:
         raise ValueError("--only 不能为空")
@@ -564,10 +576,14 @@ def _chat_stream(
     payload: dict[str, Any],
     *,
     timeout: float,
+    extra_headers: Optional[dict[str, str]] = None,
 ) -> lv.SseOutcome:
+    headers = _tenant_headers(tenant_key)
+    if extra_headers:
+        headers.update(extra_headers)
     return lv.sse_chat(
         gw.base + "/v1/chat/completions",
-        headers=_tenant_headers(tenant_key),
+        headers=headers,
         json_body=payload,
         timeout=timeout,
     )
@@ -638,9 +654,10 @@ class Runtime:
         if self.integrity.get("exists") and self.integrity.get("matches") is False:
             print(
                 "[live-verify] WARNING: gateway/security/baseline.json does not match current "
-                f"core files ({self.integrity.get('mismatched_files')} mismatch); the gateway's "
-                "built-in integrity guard may randomly exit during this run. Refresh baseline.json "
-                "after final gateway edits (this script never modifies it).",
+                f"core files ({self.integrity.get('mismatched_files')} mismatch). The MIT edition "
+                "only logs a startup integrity warning and never blocks or exits; refresh "
+                "baseline.json after final gateway edits for clean startup logs (this script "
+                "never modifies it).",
                 file=sys.stderr,
                 flush=True,
             )
@@ -4823,6 +4840,22 @@ def run_redis(rt: Runtime) -> None:
 
 
 # ----------------------------------------------------------------------
+# Scenario 5: implementation lives in scripts/live_verify_s5.py
+# ----------------------------------------------------------------------
+# Bind the shared helpers defined above, then re-export the S5 functions so the
+# report builder, CLI and tests can access them as live_verify attributes.
+_live_verify_s5.bind(globals())
+globals().update(
+    {
+        _k: _v
+        for _k, _v in vars(_live_verify_s5).items()
+        if _k == "run_s5" or _k.startswith("S5_") or _k.startswith("_s5_")
+    }
+)
+
+
+
+# ----------------------------------------------------------------------
 # Report building and Markdown rendering
 # ----------------------------------------------------------------------
 SCENARIO_TITLES = {
@@ -4831,8 +4864,9 @@ SCENARIO_TITLES = {
     "2": "场景 2 · 真实 MCP 与工具治理",
     "3": "场景 3 · 真实 DNS / 网络 SSRF 防护",
     "4": "场景 4 · 真实密钥轮换、真实库、多副本 Redis",
+    "5": "场景 5 · 真实模型端到端安全与旁路回归",
 }
-_SCENARIO_SORT = {"0": 0, "1": 1, "2": 2, "3": 3, "4": 4}
+_SCENARIO_SORT = {"0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5}
 
 
 def _sorted_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -4903,17 +4937,30 @@ def _environment(rt: Runtime) -> dict[str, Any]:
         "场景 2 的官方 filesystem / fetch 主证据为 S2-01..S2-08、S2-14、S2-15（经真实 stdio 与网关）；"
         "S2-09/S2-10 是内置 write_text_file 的真实审批/diff 证据（已标注内置工具，不是官方 MCP 主判据）；"
         "S2-11/S2-12 使用本地受控篡改夹具 tamper_mcp.py（已标注非官方服务，仅用于描述变更被拒子项）。",
+        "场景 5（S5-01..S5-04）是 2026-12 新发现旁路/隔离问题的真实模型端到端回归：每个子场景使用独立隔离网关进程与独立临时 SQLite；"
+        "全部记录都基于真实 HTTP 请求、真实网关子进程、真实模型通道与真实文件，S5 额外依赖真实模型凭据。",
+        "S5-01/S5-02 在 classified 模式下显式设置 CLASSIFIED_BLOCK_EXTERNAL=False：任务书要求用公网真实模型做低密级对照与 Agent 工具调用；"
+        "secret 请求被拒原因由通道 max_level=public 的密级准入给出（审计 error_message 含 classified_denied: level=secret 与“可承载密级不足”）。",
+        "S5-02 使用内置 write_text_file（隔离租户工作区真实文件；不是官方 filesystem MCP，官方写工具审批/真实写入证据见 S2-14/S2-15）；"
+        "待确认请求由真实模型经 /v1/agents/run 触发，两名独立管理员（/admin/users 创建）批准后由 /v1/tools/confirm 确认执行，"
+        "工单 used_at 非空即已核销；本场景未使用 confirm_tokens 让 Agent 环二次进入，不声称验证该路径。",
+        "S5-03 的“同一幂等键只执行一次上游”由网关审计非缓存行数=1、/admin/billing 非缓存 calls 增量=1、"
+        "租户 quota_used 增量=响应 usage 之和、以及并发重放 X-Gateway-Cache=idempotent 且响应体一致共同证明；"
+        "未读取模型供应商侧账单或计数器，供应商实际扣费/发票不在 L1 验证范围。",
+        "S5-04 仅在专用网关开启语义缓存（SEMANTIC_CACHE_ENABLED=True，内置 n-gram 特征向量，未配置外部嵌入服务）；"
+        "同订单号近似改写作为阳性对照（应命中语义缓存），不同订单号相似问句必须真实调用上游（审计非缓存且 tokens>0、X-Gateway-Cache=miss）。",
         "所有临时 master key、管理员 Key、租户 Key、SQLite 与备份均在临时 run 目录；运行结束默认清理，报告不含这些路径或密钥。",
     ]
     if rt.integrity.get("exists") and rt.integrity.get("matches") is False:
         notes.append(
-            "gateway/security/baseline.json 与当前核心文件不一致；网关内置完整性守卫可能在本轮随机退出。"
+            "gateway/security/baseline.json 与当前核心文件不一致；MIT 版完整性检查仅在启动时告警，"
+            "不会阻断请求或退出。"
             "本脚本不修改 baseline.json，请在最终代码稳定后刷新基线再重跑。"
         )
     if rt.skipped_groups:
         notes.append(
             "本次为 --only 部分运行，跳过组：" + ",".join(rt.skipped_groups)
-            + "；不可作为四场景完整的 L1 验收结论。"
+            + "；不可作为全部场景完整的 L1 验收结论。"
         )
     if rt.redis_configured and rt.facts.get("redis_cleanup_ok") is False:
         notes.append("Redis 清理未完全成功；请检查 gwrl:global 与本次 request_id 对应的 audit:chain 键。")
@@ -4985,7 +5032,9 @@ def _environment(rt: Runtime) -> dict[str, Any]:
             "real_user_gateway_db_touched": False,
             "real_user_master_key_touched": False,
             "gateway_dev_bypass_set": False,
-            "semantic_cache_disabled": True,
+            "semantic_cache_disabled_by_default": True,
+            "semantic_cache_enabled_in": ["5 (S5-04 only)"],
+            "classified_mode_used_in": ["5 (S5-01, S5-02)"],
             "http_redirects_followed_by_verify_script": False,
             "model_host_allowlisted": bool(rt.model_host),
             "run_dir_removed": rt.facts.get("run_dir_removed"),
@@ -5050,6 +5099,12 @@ def build_report(
         if isinstance(rec.get("details"), dict)
         and rec["details"].get("upstream_model_call") is True
     )
+    s5_upstream_calls = sum(
+        int(rec["details"].get("upstream_model_call_count") or 0)
+        for rec in records
+        if rec.get("scenario") == "5"
+        and isinstance(rec.get("details"), dict)
+    )
     summary = {
         "overall_verdict": overall,
         "counts": counts,
@@ -5065,6 +5120,8 @@ def build_report(
         ),
         "s1_real_upstream_model_calls": s1_upstream,
         "records_with_upstream_model_call": all_upstream_records,
+        "s5_real_upstream_model_calls": s5_upstream_calls,
+        "s5_checks": dict(S5_CHECKS),
         "price_unit": PRICE_UNIT,
         "cost_formula": COST_FORMULA,
         "cost_tolerance": COST_TOL,
@@ -5194,7 +5251,7 @@ def _markdown(report: dict[str, Any]) -> str:
     lines.append("")
     lines.append("## 真值记录")
     lines.append("")
-    for scenario in ("0", "1", "2", "3", "4"):
+    for scenario in ("0", *SCENARIO_ORDER):
         subset = [rec for rec in report["records"] if str(rec.get("scenario")) == scenario]
         if not subset:
             continue
@@ -5312,6 +5369,13 @@ def build_parser() -> argparse.ArgumentParser:
   rotation  场景 4a：真实 master key 文件 + SQLite + keyctl rotate --apply
   redis     场景 4b：两个真实网关进程共享真实 Redis（需要 REDIS_URL；不安装 Redis）
   4         等价于 rotation,redis
+  s5        场景 5：真实模型端到端安全/旁路回归（需要 MODEL_API_KEY + MODEL_BASE_URL）
+            S5-01 classified 下 secret 非流/流式均 403 + public 低密级对照成功；
+            S5-02 跨租户 confirm_token 拒绝 + 真模型 Agent 触发双人复核并真实写文件/核销工单；
+            S5-03 10 并发同 Idempotency-Key 仅一次上游/计费 + 真实调用触达 token 配额后 429；
+            S5-04 语义缓存开启时不同订单号的相似问句必须真实调用上游
+  5         等价于 s5
+  all       等价于全部组（含 s5）
 
 环境变量（脚本只读取；不会写入报告/日志/文件，报告会脱敏）:
   MODEL_API_KEY, MODEL_BASE_URL, MODEL_NAME, MODEL_PROVIDER,
@@ -5331,7 +5395,7 @@ def build_parser() -> argparse.ArgumentParser:
 退出码:
   默认：任一记录 fail -> 1，否则 0（blocked 不导致非零）。
   --strict：任一 fail/blocked/not_verified 或存在被 --only 跳过的场景组 -> 1。
-  缺少模型凭据时场景 1 全为 blocked；--strict 下返回非零。
+  缺少模型凭据时场景 1 与场景 5 全为 blocked；--strict 下返回非零。
 
 示例:
   # 先看用法
@@ -5345,12 +5409,19 @@ def build_parser() -> argparse.ArgumentParser:
 
   # 只验证 Redis 双副本
   python scripts/live_verify.py --only redis --report-dir _work/live-verify-redis
+
+  # 只验证场景 5（真实模型端到端安全回归；凭据仅通过环境变量提供）
+  python scripts/live_verify.py --only s5 --report-dir _work/live-verify-s5
+
+  # 场景 1 与场景 5 一起跑（两者都需要真实模型凭据）
+  python scripts/live_verify.py --only model,s5 --report-dir _work/live-verify-model-s5
 """
     parser = argparse.ArgumentParser(
         prog="live_verify.py",
         description=(
             "AI MCP Gateway L1 真实验收：真实模型、官方 stdio MCP、真实 DNS/网络 SSRF、"
-            "真实密钥轮换与真实 Redis 多副本。不 mock、不 monkeypatch、不伪造通过。"
+            "真实密钥轮换与真实 Redis 多副本、真实模型端到端安全/旁路回归（场景 5）。"
+            "不 mock、不 monkeypatch、不伪造通过。"
         ),
         epilog=epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -5359,7 +5430,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--only",
         metavar="GROUPS",
         default=None,
-        help="只运行指定场景组：model,mcp,ssrf,rotation,redis（也接受 1,2,3,4,all）；默认全部",
+        help=(
+            "只运行指定场景组：model,mcp,ssrf,rotation,redis,s5"
+            "（也接受 1,2,3,4,5,all）；默认全部（all 含 s5）"
+        ),
     )
     parser.add_argument(
         "--report-dir",
@@ -5430,6 +5504,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 run_rotation(rt)
             elif group == "redis":
                 run_redis(rt)
+            elif group == "s5":
+                run_s5(rt)
     except KeyboardInterrupt:
         interrupted = True
         rt.add(

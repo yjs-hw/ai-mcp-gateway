@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from gateway import __version__
 from gateway.database import Base
 from gateway.errors import GatewayError
 from gateway.mcp import server as mcp_server
@@ -158,7 +159,7 @@ def test_initialize_ping_and_notifications_need_no_authentication(db):
     result = init["result"]
     assert init["id"] == 1
     assert result["protocolVersion"] == "2024-11-05"
-    assert result["serverInfo"] == {"name": "ai-gateway", "version": "0.3.1-alpha"}
+    assert result["serverInfo"] == {"name": "ai-gateway", "version": __version__}
     assert result["capabilities"] == {
         "tools": {"listChanged": False},
         "resources": {"listChanged": False},

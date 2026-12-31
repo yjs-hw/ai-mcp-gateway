@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway import __version__
 from gateway.admin.routes import require_admin, require_admin_write
 from gateway.config import settings
@@ -173,7 +173,7 @@ def readiness(request: Request, db: Session = Depends(get_db)):
     return {
         "ready": all(s["ok"] for s in steps),
         "steps": steps,
-        "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "generated_at": utcnow().isoformat(timespec="seconds") + "Z",
         "note": "就绪状态来自当前真实配置与审计记录；没有真实调用记录不会标绿。",
     }
 
@@ -405,6 +405,6 @@ def isolation_report(db: Session = Depends(get_db)):
         "healthy": summary["warn"] == 0,
         "summary": summary,
         "checks": checks,
-        "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "generated_at": utcnow().isoformat(timespec="seconds") + "Z",
         "note": "体检是基础运行时探测，不等于等保/涉密测评或大厂级认证。",
     }

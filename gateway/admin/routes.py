@@ -1,7 +1,7 @@
 """管理后台 REST API：租户、应用、通道、工具、日志、账单、大盘。"""
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway import auth_session
 from gateway.config import settings
 from gateway.security.pinned_http import pinned_sync_client
@@ -258,7 +259,7 @@ def cost_stats(group_by: str = "tenant", hours: int = 24, db: Session = Depends(
     """成本归因：按租户/工具/通道/模型聚合调用量、tokens、成本、缓存命中、拦截。"""
     from datetime import timedelta
 
-    since = datetime.utcnow() - timedelta(hours=max(1, min(hours, 24 * 30)))
+    since = utcnow() - timedelta(hours=max(1, min(hours, 24 * 30)))
     q = db.query(AuditLog).filter(AuditLog.created_at >= since)
     q = q.filter(~AuditLog.path.like("/admin%"))
     actor = db.info.get("actor") or {}
@@ -386,7 +387,7 @@ def dashboard(db: Session = Depends(get_db)):
         .filter(ModelChannel.enabled.is_(True))
         .count(),
         "today_logs": db.query(AuditLog)
-        .filter(func.date(AuditLog.created_at) == datetime.utcnow().date())
+        .filter(func.date(AuditLog.created_at) == utcnow().date())
         .count(),
     }
 
@@ -587,7 +588,7 @@ def feedback_summary(db: Session = Depends(get_db)):
 def ai_value_report(days: int = 7, db: Session = Depends(get_db)):
     """AI 价值看板：语义缓存节省、模型路由用量、工具治理、Agent 运行与反馈。"""
     days = max(1, min(int(days or 7), 90))
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    cutoff = utcnow() - timedelta(days=days)
     logs = db.query(AuditLog).filter(AuditLog.created_at >= cutoff).all()
     cache_hits = sum(1 for r in logs if r.is_cache_hit)
     paid_chat = [
@@ -1343,7 +1344,7 @@ async def create_mcp_server(body: McpServerIn, db: Session = Depends(get_db)):
         except Exception:  # noqa: BLE001
             pass
         raise
-    srv.last_sync_at = datetime.utcnow()
+    srv.last_sync_at = utcnow()
     db.commit()
     return {"id": srv.id, "transport": srv.transport, "sync": sync}
 
@@ -1356,7 +1357,7 @@ async def resync_mcp_server(server_id: str, db: Session = Depends(get_db)):
     if srv is None:
         raise GatewayError("MCP Server 不存在", 404, "not_found")
     sync = await sync_server(db, srv)
-    srv.last_sync_at = datetime.utcnow()
+    srv.last_sync_at = utcnow()
     db.commit()
     return {"id": srv.id, "sync": sync}
 
@@ -1770,7 +1771,7 @@ def delete_admin_user(user_id: str, db: Session = Depends(get_db)):
 @admin_router.get("/overview", dependencies=[Depends(require_admin)])
 def overview(db: Session = Depends(get_db)):
     """首页：状态 + 下一步数据。"""
-    today = datetime.utcnow().date()
+    today = utcnow().date()
     today_logs = db.query(AuditLog).filter(func.date(AuditLog.created_at) == today)
     today_calls = today_logs.count()
     budget_used = float(
@@ -1964,7 +1965,7 @@ def agent_heartbeat(
             actor.get("tenant_id") or ""
         ):
             raise GatewayError("没有权限：不能刷新其他租户的 Agent", 403, "rbac_forbidden")
-    agent.last_heartbeat_at = datetime.utcnow()
+    agent.last_heartbeat_at = utcnow()
     agent.status = "online"
     db.commit()
     return {"ok": True, "agent_id": agent_id, "status": "online",
@@ -1987,7 +1988,7 @@ def resume_agent(agent_id: str, db: Session = Depends(get_db)):
     if not agent:
         raise GatewayError("Agent 不存在", 404, "agent_not_found")
     agent.status = "online"
-    agent.last_heartbeat_at = datetime.utcnow()
+    agent.last_heartbeat_at = utcnow()
     db.commit()
     return {"ok": True, "agent_id": agent_id, "status": "online"}
 
@@ -2041,8 +2042,8 @@ ONBOARDING_SCENARIOS = [
         "description": "只回答、不改数据；所有动作限定为查询类，越权动作直接拒绝。",
         "controls": ["只读动作集合", "fintech 画像", "提示词注入检测"],
         "tools": [
-            {"name": "policy_search", "description": "检索公开政策/办事指南", "risk_level": "low"},
-            {"name": "doc_query", "description": "按编号查询文档", "risk_level": "low"},
+            {"name": "list_files", "description": "列出工作区内的公开文档", "risk_level": "low"},
+            {"name": "current_time", "description": "读取当前日期与时间", "risk_level": "low"},
         ],
         "policy_profile": "fintech",
     },
@@ -2054,8 +2055,8 @@ ONBOARDING_SCENARIOS = [
         "description": "可以建单、改单，但每个写动作都要人点确认后才落库。",
         "controls": ["写操作 human_confirm", "频率限制", "审计留痕"],
         "tools": [
-            {"name": "ticket_create", "description": "创建工单", "risk_level": "medium"},
-            {"name": "ticket_query", "description": "查询工单状态", "risk_level": "low"},
+            {"name": "list_files", "description": "查询工作区内的工单文件", "risk_level": "low"},
+            {"name": "write_text_file", "description": "创建/更新工单文件（需人工确认）", "risk_level": "medium"},
         ],
         "policy_profile": "standard",
     },
@@ -2067,8 +2068,8 @@ ONBOARDING_SCENARIOS = [
         "description": "小额自动放行、超阈值转人工；金额与频率双上限。",
         "controls": ["金额阈值", "频率限制", "超限人工确认", "预算熔断"],
         "tools": [
-            {"name": "expense_submit", "description": "提交报销单", "risk_level": "high"},
-            {"name": "expense_query", "description": "查询报销状态", "risk_level": "low"},
+            {"name": "calculator", "description": "核算报销金额", "risk_level": "low"},
+            {"name": "write_text_file", "description": "写入报销记录（需人工确认）", "risk_level": "medium"},
         ],
         "policy_profile": "standard",
     },
@@ -2080,8 +2081,8 @@ ONBOARDING_SCENARIOS = [
         "description": "跨 Agent 派发任务、串多步操作；靠预算、指纹与任务审批兜底。",
         "controls": ["任务级预算", "死循环指纹", "人工授权节点", "工具运行时监控"],
         "tools": [
-            {"name": "task_dispatch", "description": "派发子任务给其他 Agent", "risk_level": "medium"},
-            {"name": "log_search", "description": "检索运行日志", "risk_level": "low"},
+            {"name": "list_files", "description": "查看工作区日志文件", "risk_level": "low"},
+            {"name": "search_files", "description": "检索运行日志关键词", "risk_level": "low"},
         ],
         "policy_profile": "standard",
     },
@@ -2093,8 +2094,8 @@ ONBOARDING_SCENARIOS = [
         "description": "只在内网模型上跑；禁外联、按密级准入、高危动作双人复核。",
         "controls": ["禁外联", "密级准入", "双人复核", "审计链校验"],
         "tools": [
-            {"name": "classified_search", "description": "检索涉密文档库", "risk_level": "medium"},
-            {"name": "classified_summary", "description": "生成密级摘要", "risk_level": "medium"},
+            {"name": "list_files", "description": "列出授权工作区文档", "risk_level": "low"},
+            {"name": "read_text_file", "description": "读取已授权文档正文", "risk_level": "low"},
         ],
         "policy_profile": "fintech",
     },
@@ -2116,72 +2117,159 @@ def onboarding_scenarios():
 
 
 class OnboardingGenerateIn(BaseModel):
-    scenario: str = "home_inventory"
-    use_demo_upstream: bool = True
-    api_key: Optional[str] = ""
+    scenario: str = "gov_query"
+    use_demo_upstream: bool = False
+    api_key: str = ""
+    provider: str = "deepseek"
+    model: str = "deepseek-chat"
+    base_url: str = "https://api.deepseek.com/v1"
+    tenant_id: Optional[str] = None
 
 
 @admin_router.post("/onboarding/generate", dependencies=[Depends(require_admin_write)])
-def onboarding_generate(body: OnboardingGenerateIn, db: Session = Depends(get_db)):
-    """未配真实 Key 也能走通：自动建演示 Agent + 示例工具 + 示例策略。"""
+def onboarding_generate(
+    body: OnboardingGenerateIn, request: Request, db: Session = Depends(get_db)
+):
+    """接入向导真实闭环：真实模型通道草稿 + 真实内置工具绑定 + 可运行 snippet。
+
+    演示向导已移除：必须提供真实模型 API Key。生成时通道保持禁用，只有
+    `/admin/onboarding/test` 真实调用上游成功后才启用。
+    """
+    from gateway.adapters.registry import available_providers
     from gateway.mcp.policy import PROFILE_TEMPLATES
+    from gateway.seed import ensure_default_tools_in_session
+
+    if body.use_demo_upstream:
+        raise GatewayError(
+            "演示上游向导已移除；请填写真实模型 API Key 并完成真实连通测试",
+            400,
+            "onboarding_demo_removed",
+        )
+    api_key = (body.api_key or "").strip()
+    if (
+        not api_key
+        or "REPLACE_WITH_REAL_KEY" in api_key.upper()
+        or api_key.lower().startswith(("your-", "sk-your"))
+    ):
+        raise GatewayError(
+            "接入向导需要真实模型 API Key；不会创建演示通道",
+            400,
+            "onboarding_api_key_required",
+        )
+    provider = (body.provider or "").strip().lower()
+    if provider not in available_providers():
+        raise GatewayError(
+            f"不支持的模型 provider：{provider or '空'}；可选：{', '.join(available_providers())}",
+            400,
+            "onboarding_provider_invalid",
+        )
+    model = (body.model or "").strip()
+    base_url = (body.base_url or "").strip().rstrip("/")
+    if not model or not base_url.startswith(("http://", "https://")):
+        raise GatewayError(
+            "请填写真实的 model 与 http(s) base_url",
+            400,
+            "onboarding_model_config_invalid",
+        )
 
     tpl = next((s for s in ONBOARDING_SCENARIOS if s["key"] == body.scenario), None)
     if tpl is None:
         raise GatewayError("未知场景模板", 400, "bad_scenario")
 
-    # 建演示 Agent（幂等：同名已存在则复用）
-    agent_name = tpl["name"] + "演示Agent"
-    agent = db.query(AgentRegistry).filter(AgentRegistry.name == agent_name).first()
-    import secrets as _secrets
+    tenant = None
+    if body.tenant_id:
+        tenant = db.get(Tenant, body.tenant_id)
+    else:
+        tenant = (
+            db.query(Tenant)
+            .filter(Tenant.enabled.is_(True))
+            .order_by(Tenant.created_at.asc())
+            .first()
+        )
+    if tenant is None or not tenant.enabled:
+        raise GatewayError(
+            "接入向导需要启用中的租户；请先在租户管理创建/启用租户",
+            400,
+            "onboarding_tenant_required",
+        )
+
+    # 只绑定真实内置工具；缺失时补齐，绝不创建演示/占位工具。
+    ensure_default_tools_in_session(db)
+    real_tools = []
+    for td in tpl["tools"]:
+        tool = (
+            db.query(ToolRegistry)
+            .filter(ToolRegistry.name == td["name"])
+            .first()
+        )
+        if tool is None or bool(getattr(tool, "is_demo", False)):
+            raise GatewayError(
+                f"场景所需真实内置工具不可用：{td['name']}；不会退回演示工具",
+                500,
+                "onboarding_tool_unavailable",
+            )
+        real_tools.append(tool)
+    tool_names = [tool.name for tool in real_tools]
+
+    # 真实模型通道草稿：先禁用，真实连通测试通过后启用。
+    channel = ModelChannel(
+        name=f"向导-{tpl['key']}-{uuid.uuid4().hex[:6]}",
+        provider=provider,
+        model=model,
+        capabilities="chat",
+        base_url=base_url,
+        api_key=encrypt_token(api_key),
+        weight=10,
+        cost_input=0.0,
+        cost_output=0.0,
+        precision_score=80.0,
+        is_demo=False,
+        enabled=False,
+    )
+    db.add(channel)
+    db.flush()
+
+    # 复用同租户同名 Agent；新 Agent 必须绑定启用租户并只绑定真实工具。
+    agent_name = tpl["name"] + "Agent"
+    agent = (
+        db.query(AgentRegistry)
+        .filter(
+            AgentRegistry.tenant_id == tenant.id,
+            AgentRegistry.name == agent_name,
+        )
+        .first()
+    )
     if agent is None:
         agent_id = "agent-" + uuid.uuid4().hex[:16]
-        cred_plain = "agc-" + _secrets.token_hex(16)
+        cred_plain = "agc-" + uuid.uuid4().hex
         agent = AgentRegistry(
             agent_id=agent_id, name=agent_name,
-            capabilities=json.dumps([t["name"] for t in tpl["tools"]]),
+            capabilities=json.dumps(tool_names),
             callback_url="",
             auth_credential=encrypt_token(cred_plain),
             auth_hash=token_hash(cred_plain),
             heartbeat_interval=60, budget_limit=10.0, risk_level="low",
-            status="online", bound_tools=json.dumps([t["name"] for t in tpl["tools"]]),
+            status="online", bound_tools=json.dumps(tool_names),
+            clearance="secret" if tpl["key"] == "classified_docs" else "internal",
+            tenant_id=tenant.id,
         )
         db.add(agent)
         db.flush()
     else:
         agent_id = agent.agent_id
         cred_plain = None  # 已存在，不重新下发明文
+        agent.capabilities = json.dumps(tool_names)
+        agent.bound_tools = json.dumps(tool_names)
+        agent.tenant_id = tenant.id
+        agent.status = "online"
 
-    # 建示例工具（幂等）
-    created_tools = []
-    for td in tpl["tools"]:
-        existing = db.query(ToolRegistry).filter(ToolRegistry.name == td["name"]).first()
-        if existing is None:
-            existing = ToolRegistry(
-                name=td["name"], server="local", description=td["description"],
-                input_schema=json.dumps({"type": "object", "properties": {}}),
-                risk_level=td["risk_level"],
-                is_demo=True,
-            )
-            db.add(existing)
-            db.flush()
-        # 确保有全局策略
-        pol = db.query(ToolPolicy).filter(
-            ToolPolicy.tool_id == existing.id, ToolPolicy.tenant_id.is_(None)
-        ).first()
-        if pol is None:
-            tpl_profile = PROFILE_TEMPLATES[tpl["policy_profile"]]
-            pol = ToolPolicy(
-                tool_id=existing.id, tenant_id=None,
-                policy_profile=tpl["policy_profile"],
-                allowed_actions=tpl_profile["allowed_actions"],
-                amount_threshold=tpl_profile["amount_threshold"],
-                rate_limit=tpl_profile["rate_limit"],
-            )
-            db.add(pol)
-        created_tools.append({"name": existing.name, "description": existing.description,
-                              "risk_level": existing.risk_level})
-
+    tenant_key = decrypt_token(tenant.api_key or "")
+    if not tenant_key:
+        raise GatewayError(
+            "无法读取当前租户 API Key，请先在租户管理重新生成",
+            500,
+            "onboarding_tenant_key_unavailable",
+        )
     db.commit()
 
     profile = tpl["policy_profile"]
@@ -2192,25 +2280,61 @@ def onboarding_generate(body: OnboardingGenerateIn, db: Session = Depends(get_db
         "amount_threshold": ptpl["amount_threshold"],
         "rate_limit": ptpl["rate_limit"],
     }
+    snippet_tool = real_tools[0]
+    action = (snippet_tool.default_action or "").strip()
+    if not action:
+        pol = (
+            db.query(ToolPolicy)
+            .filter(ToolPolicy.tool_id == snippet_tool.id, ToolPolicy.tenant_id.is_(None))
+            .first()
+        )
+        action = (pol.allowed_actions.split(",")[0].strip() if pol and pol.allowed_actions else "query")
+    sample_params = {
+        "list_files": {"path": "."},
+        "current_time": {},
+        "calculator": {"expression": "1+1"},
+        "search_files": {"query": "onboarding"},
+        "search_news": {"keyword": "", "limit": 1},
+        "read_text_file": {"path": "README.txt"},
+        "write_text_file": {"path": "onboarding-demo.txt", "content": "hello", "append": False},
+    }.get(snippet_tool.name, {})
+    body_json = json.dumps(
+        {"tool": snippet_tool.name, "action": action, "params": sample_params},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     code_snippet = (
-        'curl -X POST http://localhost:8000/v1/tools/call \\\n'
+        f'curl -X POST {str(request.base_url).rstrip("/")}/v1/tools/call \\\n'
         '  -H "Content-Type: application/json" \\\n'
-        '  -H "X-API-Key: REPLACE-WITH-YOUR-KEY" \\\n'
-        '  -d \'{"tool": "' + (tpl["tools"][0]["name"]) + '", "action": "query", "params": {}}\''
+        f'  -H "X-API-Key: {tenant_key}" \\\n'
+        f"  -d '{body_json}'"
     )
     return {
         "agent_id": agent_id,
         "agent_name": agent_name,
+        "tenant_id": tenant.id,
+        "channel_id": channel.id,
+        "channel_name": channel.name,
+        "channel_enabled": False,
+        "provider": provider,
+        "model": model,
+        "base_url": base_url,
         "credential": cred_plain,
-        "tools": created_tools,
+        "tools": [
+            {"name": t.name, "description": t.description, "risk_level": t.risk_level}
+            for t in real_tools
+        ],
         "policy": policy,
+        "policy_note": "policy 为场景建议画像；实际授权仍以已配置的工具策略为准。",
         "code_snippet": code_snippet,
         "test_required": True,
+        "next_step": "调用 /admin/onboarding/test（带 agent_id 与 channel_id）完成真实上游测试；通过后通道才会启用，随后可直接运行 code_snippet。",
     }
 
 
 class OnboardingTestIn(BaseModel):
     agent_id: str
+    channel_id: Optional[str] = None
 
 
 @admin_router.post("/onboarding/test", dependencies=[Depends(require_admin)])
@@ -2229,12 +2353,27 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
     if not agent:
         raise GatewayError("Agent 不存在", 404, "agent_not_found")
 
-    channels = (
-        db.query(ModelChannel)
-        .filter(ModelChannel.enabled.is_(True))
-        .order_by(ModelChannel.weight.desc())
-        .all()
-    )
+    if body.channel_id:
+        draft = db.get(ModelChannel, body.channel_id)
+        if draft is None:
+            raise GatewayError("指定通道不存在", 404, "channel_not_found")
+        if bool(getattr(draft, "is_demo", False)):
+            return {
+                "ok": False,
+                "stage": "model",
+                "agent_id": agent.agent_id,
+                "agent_name": agent.name,
+                "channel_id": draft.id,
+                "detail": "演示通道不能用于真实连通测试",
+            }
+        channels = [draft]
+    else:
+        channels = (
+            db.query(ModelChannel)
+            .filter(ModelChannel.enabled.is_(True))
+            .order_by(ModelChannel.weight.desc())
+            .all()
+        )
     ready = []
     for ch in channels:
         try:
@@ -2249,13 +2388,14 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
             "stage": "model",
             "agent_id": agent.agent_id,
             "agent_name": agent.name,
+            "channel_id": body.channel_id,
             "detail": "未找到可用的真实模型通道：请在「模型通道」填写真实 API Key 后重试。v1.4 不再用演示上游伪造成功。",
         }
 
     channel = ready[0]
     t0 = _time.perf_counter()
     try:
-        adapter = get_adapter(channel.provider)(channel)
+        adapter = get_adapter(channel)
         data = await adapter.chat({
             "model": channel.model,
             "messages": [{"role": "user", "content": "ping"}],
@@ -2268,6 +2408,7 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
             "ok": False, "stage": "model", "agent_id": agent.agent_id,
             "agent_name": agent.name, "provider": channel.provider,
             "model": channel.model,
+            "channel_id": channel.id,
             "detail": f"真实上游调用失败：{exc}",
         }
     except Exception as exc:  # noqa: BLE001
@@ -2275,8 +2416,13 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
             "ok": False, "stage": "model", "agent_id": agent.agent_id,
             "agent_name": agent.name, "provider": channel.provider,
             "model": channel.model,
+            "channel_id": channel.id,
             "detail": f"真实上游调用异常：{exc}",
         }
+    # 真实调用成功才启用向导创建的通道草稿；失败时保持禁用。
+    channel.is_demo = False
+    if body.channel_id:
+        channel.enabled = True
     lat = (_time.perf_counter() - t0) * 1000
     usage = data.get("usage") if isinstance(data, dict) else {}
     usage = usage if isinstance(usage, dict) else {}
@@ -2284,7 +2430,7 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
     tokens_out = int(usage.get("completion_tokens") or 0)
     cost = tokens_in / 1000 * float(channel.cost_input or 0) + tokens_out / 1000 * float(channel.cost_output or 0)
     agent.today_calls = (agent.today_calls or 0) + 1
-    agent.last_heartbeat_at = datetime.utcnow()
+    agent.last_heartbeat_at = utcnow()
     db.add(AuditLog(
         request_id=uuid.uuid4().hex, tenant_id=agent.tenant_id,
         channel_id=channel.id, provider=channel.provider, model=channel.model,
@@ -2298,6 +2444,7 @@ async def onboarding_test(body: OnboardingTestIn, db: Session = Depends(get_db))
         "ok": True, "stage": "model", "agent_id": agent.agent_id,
         "agent_name": agent.name, "provider": channel.provider,
         "model": channel.model, "latency_ms": round(lat, 1),
+        "channel_id": channel.id, "channel_enabled": bool(channel.enabled),
         "detail": f"真实上游 {channel.provider}/{channel.model} 连通（{lat:.0f}ms）",
     }
 

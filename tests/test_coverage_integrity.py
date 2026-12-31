@@ -1,20 +1,14 @@
-"""L0 离线回归：gateway.security.integrity 核心文件哈希基线与采样校验。
+"""L0 离线回归：gateway.security.integrity 启动期只读哈希自检（仅告警）。
 
-基线文件与受保护文件全部重定向到 tmp_path，绝不改写仓库里的 baseline.json；
-生产退出分支通过 monkeypatch os._exit / time.sleep 验证，不真正退出进程。
+D3 清理后的契约：完整性模块不采样、不 sleep、不 os._exit、不自动写基线；
+基线文件与受保护文件全部重定向到 tmp_path，绝不改写仓库里的 baseline.json。
 """
 import hashlib
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from gateway.security import integrity
-
-
-@pytest.fixture(autouse=True)
-def _reset_sampling_counter(monkeypatch):
-    monkeypatch.setattr(integrity, "_counter", 0)
 
 
 @pytest.fixture
@@ -44,7 +38,7 @@ def test_compute_current_hashes_hashes_files_and_marks_missing(project):
     assert hashes["missing.txt"] == "<missing>"
 
 
-def test_load_baseline_missing_valid_and_corrupt(project):
+def test_load_baseline_missing_valid_corrupt_and_non_mapping(project):
     path = integrity._baseline_path()
     assert integrity.load_baseline() == {}
 
@@ -52,6 +46,9 @@ def test_load_baseline_missing_valid_and_corrupt(project):
     assert integrity.load_baseline() == {"other.txt": "abc"}
 
     path.write_text("{not-json", encoding="utf-8")
+    assert integrity.load_baseline() == {}
+
+    path.write_text('["not", "a", "mapping"]', encoding="utf-8")
     assert integrity.load_baseline() == {}
 
 
@@ -65,17 +62,12 @@ def test_write_baseline_uses_given_hashes_or_current_hashes(project):
     assert json.loads(path.read_text(encoding="utf-8")) == integrity.compute_current_hashes()
 
 
-def test_verify_integrity_without_baseline_writes_only_in_dev_mode(project, monkeypatch):
-    monkeypatch.setattr(integrity, "is_dev_mode", lambda: True)
+def test_verify_integrity_without_baseline_is_advisory_and_never_writes(project):
+    baseline_path = integrity._baseline_path()
 
     assert integrity.verify_integrity() == (True, [])
-    baseline = json.loads(integrity._baseline_path().read_text(encoding="utf-8"))
-    assert baseline == integrity.compute_current_hashes()
-
-    integrity._baseline_path().unlink()
-    monkeypatch.setattr(integrity, "is_dev_mode", lambda: False)
-    assert integrity.verify_integrity() == (True, [])
-    assert not integrity._baseline_path().exists()
+    # 启动自检只读：不得自动生成/改写基线文件
+    assert not baseline_path.exists()
 
 
 def test_verify_integrity_passes_when_all_files_match(project):
@@ -99,100 +91,42 @@ def test_verify_integrity_detects_modified_and_missing_files(project):
     assert "actual=<missing>" in joined
 
 
-def test_integrity_failure_in_dev_mode_only_logs(monkeypatch):
-    calls = []
-    monkeypatch.setattr(integrity, "is_dev_mode", lambda: True)
-    monkeypatch.setattr(
-        integrity, "time", SimpleNamespace(sleep=lambda seconds: calls.append(("sleep", seconds)))
-    )
-    monkeypatch.setattr(
-        integrity, "os", SimpleNamespace(_exit=lambda code: calls.append(("exit", code)))
-    )
+def test_verify_integrity_skips_when_hashing_fails(project, monkeypatch):
+    integrity.write_baseline()
 
-    integrity._on_integrity_failure(["mismatch"])
-
-    assert calls == []
-
-
-def test_integrity_failure_in_production_sleeps_then_exits(monkeypatch):
-    calls = []
-
-    class _ExitCalled(RuntimeError):
-        pass
-
-    def fake_exit(code):
-        calls.append(("exit", code))
-        raise _ExitCalled
-
-    monkeypatch.setattr(integrity, "is_dev_mode", lambda: False)
-    monkeypatch.setattr(
-        integrity, "time", SimpleNamespace(sleep=lambda seconds: calls.append(("sleep", seconds)))
-    )
-    monkeypatch.setattr(integrity, "random", SimpleNamespace(uniform=lambda a, b: 0.5))
-    monkeypatch.setattr(integrity, "os", SimpleNamespace(_exit=fake_exit))
-
-    with pytest.raises(_ExitCalled):
-        integrity._on_integrity_failure(["boom"])
-
-    assert calls == [("sleep", 0.5), ("exit", 1)]
-
-
-def test_scattered_check_skips_when_not_sampled(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        integrity,
-        "verify_integrity",
-        lambda: calls.append("verify") or (True, []),
-    )
-    monkeypatch.setattr(integrity, "random", SimpleNamespace(random=lambda: 0.5))
-
-    for _ in range(3):
-        integrity.scattered_check("quiet")
-
-    assert calls == []
-    assert integrity._counter == 3
-
-
-def test_scattered_check_triggers_at_counter_boundary(monkeypatch):
-    calls = []
-    monkeypatch.setattr(integrity, "_counter", integrity.SAMPLE_EVERY_N - 1)
-    monkeypatch.setattr(
-        integrity,
-        "verify_integrity",
-        lambda: calls.append("verify") or (True, []),
-    )
-    monkeypatch.setattr(integrity, "random", SimpleNamespace(random=lambda: 0.5))
-
-    integrity.scattered_check("counter")
-
-    assert calls == ["verify"]
-    assert integrity._counter == integrity.SAMPLE_EVERY_N
-
-    integrity.scattered_check("after")
-    assert calls == ["verify"]
-
-
-def test_scattered_check_triggers_on_random_sample_and_calls_failure_handler(monkeypatch):
-    failures = []
-    monkeypatch.setattr(integrity, "verify_integrity", lambda: (False, ["mismatch-a"]))
-    monkeypatch.setattr(integrity, "random", SimpleNamespace(random=lambda: 0.0))
-    monkeypatch.setattr(
-        integrity, "_on_integrity_failure", lambda reasons: failures.append(reasons)
-    )
-
-    integrity.scattered_check("boot")
-
-    assert failures == [["@boot", "mismatch-a"]]
-    assert integrity._counter == 1
-
-
-def test_scattered_check_swallows_verification_exceptions(monkeypatch):
     def boom():
-        raise RuntimeError("baseline unreadable")
+        raise OSError("unreadable core file")
 
-    monkeypatch.setattr(integrity, "verify_integrity", boom)
-    monkeypatch.setattr(integrity, "random", SimpleNamespace(random=lambda: 0.0))
+    monkeypatch.setattr(integrity, "compute_current_hashes", boom)
 
-    integrity.scattered_check("boom")  # 不应向外抛异常
+    # 自检是提示性的：读文件失败也不得让启动失败
+    assert integrity.verify_integrity() == (True, [])
 
-    assert integrity._counter == 1
+
+def test_integrity_module_has_no_self_kill_primitives():
+    for name in (
+        "os",
+        "random",
+        "time",
+        "scattered_check",
+        "_on_integrity_failure",
+        "_counter",
+        "SAMPLE_EVERY_N",
+        "RANDOM_SAMPLE",
+    ):
+        assert not hasattr(integrity, name), name
+    assert hasattr(integrity, "verify_integrity")
+    assert hasattr(integrity, "CORE_FILES")
+
+
+def test_core_files_excludes_removed_commercial_modules():
+    assert "gateway/main.py" in integrity.CORE_FILES
+    assert "gateway/security/integrity.py" in integrity.CORE_FILES
+    assert "gateway/security/license.py" not in integrity.CORE_FILES
+    assert "gateway/security/machine_id.py" not in integrity.CORE_FILES
+
+
+def test_repository_baseline_matches_current_core_files():
+    """仓库里提交的 baseline.json 必须与当前核心文件一致（改动后需显式重新生成）。"""
+    ok, mismatches = integrity.verify_integrity()
+    assert ok is True, mismatches

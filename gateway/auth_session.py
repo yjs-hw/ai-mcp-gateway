@@ -12,11 +12,12 @@ import secrets
 import threading
 import time
 from contextvars import ContextVar
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.config import settings
 from gateway.errors import GatewayError
 from gateway.models import AdminUser, UserSession
@@ -100,7 +101,7 @@ def create_session(
         name=name,
         role=role,
         client_ip=client_ip or "",
-        expires_at=datetime.utcnow() + timedelta(hours=SESSION_HOURS),
+        expires_at=utcnow() + timedelta(hours=SESSION_HOURS),
     ))
     db.commit()
     return token
@@ -116,7 +117,7 @@ def resolve_session(db: Session, token: Optional[str]) -> Optional[dict]:
     )
     if row is None:
         return None
-    if row.expires_at and row.expires_at < datetime.utcnow():
+    if row.expires_at and row.expires_at < utcnow():
         return None
     tenant_id = ""
     if row.user_id:
@@ -191,7 +192,7 @@ def actor_from_login(db: Session, name: str, password: str) -> Optional[dict]:
         return None
     if not verify_password(password, user.password_hash):
         return None
-    user.last_login_at = datetime.utcnow()
+    user.last_login_at = utcnow()
     db.commit()
     return {"name": user.name, "role": user.role, "user_id": user.id, "via": "password", "tenant_id": user.tenant_id or ""}
 

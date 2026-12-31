@@ -111,6 +111,14 @@ jobs:
           ADMIN_KEY_FILE: ${{ runner.temp }}/infra_admin_key.txt
           ADMIN_AUDITOR_KEY_FILE: ${{ runner.temp }}/infra_auditor_key.txt
         run: python scripts/verify_infra.py
+      - name: Verify cross-process Redis 7 rate limiting (2 gateways, loopback mock upstream)
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gateway_ci
+          REDIS_URL: redis://127.0.0.1:6379/0
+          VERIFY_REDIS_REPLICA_LIMIT: "6"
+          VERIFY_REDIS_WINDOW_MS: "60000"
+          VERIFY_REDIS_MIN_MAJOR: "7"
+        run: python scripts/verify_redis_replicas.py
 
   docker:
     name: docker build + container smoke
@@ -148,7 +156,7 @@ jobs:
 
           data = json.loads(Path("/tmp/ai-gateway-health.json").read_text())
           assert data.get("status") == "ok", data
-          assert data.get("version") == "0.3.1-alpha", data
+          assert data.get("version") == "0.3.2-alpha", data
           print("container health ok:", data["version"])
           PY
           docker logs ai-gateway-ci

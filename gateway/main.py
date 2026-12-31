@@ -60,39 +60,21 @@ def _exposure_guard(request: Request):
     return None
 
 
-# 启动期授权/完整性状态（供 /health 等接口读取）
-_LICENSE_OK: bool = True
-_LICENSE_REASON: str = ""
-
-
 @app.on_event("startup")
 def on_startup() -> None:
-    global _LICENSE_OK, _LICENSE_REASON
-    # ---- 授权校验（Windows 生产强制；dev/Linux 自动放行）----
-    from gateway.security.license import verify_license
-    from gateway.security.machine_id import get_machine_id, is_dev_mode
-
-    ok, reason = verify_license()
-    _LICENSE_OK, _LICENSE_REASON = ok, reason
-    if not ok:
-        mid = get_machine_id()
-        print("=" * 60)
-        print("[授权校验失败] 本机机器码：%s" % mid)
-        print("[授权校验失败] 请把机器码发给作者申请 license.dat，")
-        print("[授权校验失败] 并放置到工程根目录（或设置 GATEWAY_LICENSE_PATH）。")
-        print("=" * 60)
-        if not is_dev_mode():
-            # 生产 Windows：直接退出，不挂起半残服务
-            raise SystemExit(1)
-
-    # ---- 完整性基线（dev 模式下若基线缺失自动生成；生产缺失则首启通过，下次起生效）----
+    # ---- 启动期完整性自检（仅告警；MIT 开源版不做商业授权/机器码绑定，也不会自毁）----
     try:
         from gateway.security.integrity import verify_integrity
+
         ok_integ, mismatches = verify_integrity()
         if not ok_integ:
-            print("[完整性告警] %s" % mismatches)
+            logging.getLogger(__name__).warning(
+                "integrity self-check (advisory only): %s; refresh with "
+                "`python -m gateway.security.integrity --generate`",
+                "; ".join(mismatches),
+            )
     except Exception as e:  # noqa: BLE001
-        logging.getLogger(__name__).warning("integrity check skipped: %s", e)
+        logging.getLogger(__name__).warning("integrity self-check skipped: %s", e)
 
     # ---- 落盘加密硬要求（可选）：未装 SQLCipher 直接拒绝启动，避免静默明文落盘 ----
     try:
@@ -103,8 +85,9 @@ def on_startup() -> None:
             if not has_sqlcipher():
                 raise SystemExit(
                     "[安全] 已开启落盘加密要求（GATEWAY_REQUIRE_ENCRYPTED_DB=1），"
-                    "但当前环境没有 SQLCipher 驱动。请安装 pysqlcipher3 并使用 "
-                    "sqlite+pysqlcipher 连接串，或关闭该开关。"
+                    "但当前环境没有 SQLCipher 驱动（sqlcipher3 或 pysqlcipher3）。"
+                    "请安装驱动并把 DATABASE_URL 配置为 sqlite+pysqlcipher 连接串，"
+                    "或关闭该开关；详细说明见 gateway/security/db_crypt.py。"
                 )
     except SystemExit:
         raise
@@ -217,17 +200,6 @@ async def gateway_error_handler(_: Request, exc: GatewayError) -> JSONResponse:
 # ----------------------------------------------------------------------
 @app.get("/health")
 def health():
-    if not _LICENSE_OK:
-        from gateway.security.machine_id import get_machine_id
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "unlicensed",
-                "reason": _LICENSE_REASON,
-                "machine_id": get_machine_id(),
-                "version": __version__,
-            },
-        )
     info = {"status": "ok", "version": __version__}
     try:
         import os as _os2

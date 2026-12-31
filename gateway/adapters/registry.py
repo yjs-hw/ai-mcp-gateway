@@ -26,3 +26,8 @@ def get_adapter(channel) -> BaseAdapter:
 
     cls = _REGISTRY.get(channel.provider, OpenAICompatibleAdapter)
     return cls(channel)
+
+
+def available_providers() -> list[str]:
+    """已注册的模型适配器 provider 名称（用于接入向导校验）。"""
+    return sorted(_REGISTRY)

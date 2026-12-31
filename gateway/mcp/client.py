@@ -21,13 +21,13 @@ import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
 import httpx
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.config import settings
 from gateway.errors import GatewayError
 from gateway.models import McpServer, SystemSetting, ToolPolicy, ToolRegistry
@@ -996,7 +996,7 @@ async def sync_server(db: Session, server: McpServer) -> dict:
                             policy.allowed_actions = ",".join(["query", *actions])
 
         server.tools_json = json.dumps(remote_tools, ensure_ascii=False)
-        server.last_sync_at = datetime.utcnow()
+        server.last_sync_at = utcnow()
         db.commit()
     except Exception:
         db.rollback()

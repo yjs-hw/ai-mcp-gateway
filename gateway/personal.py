@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.database import get_db
 from gateway.errors import GatewayError
 from gateway.models import AuditLog, ModelChannel, ToolPolicy, ToolRegistry
@@ -179,7 +180,7 @@ def get_workspace(request: Request, db: Session = Depends(get_db)):
         })
 
     # 真实 7 日用量（来自 AuditLog，不造假数据）
-    cutoff = datetime.utcnow() - timedelta(days=7)
+    cutoff = utcnow() - timedelta(days=7)
     logs = (
         db.query(AuditLog)
         .filter(AuditLog.tenant_id == tenant.id, AuditLog.created_at >= cutoff)

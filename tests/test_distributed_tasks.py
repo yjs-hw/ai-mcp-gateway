@@ -5,7 +5,7 @@
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gateway.database import Base  # noqa: E402
 from gateway.models import AgentRegistry, TaskEvent, TaskRecord  # noqa: E402
 from gateway.store import MemoryBackend, kv_store  # noqa: E402
+from gateway.timeutil import utcnow  # noqa: E402
 from gateway.tasks import dispatch as D  # noqa: E402
 from gateway.tasks import state as S  # noqa: E402
 from gateway.tasks.distributed import (  # noqa: E402
@@ -59,7 +60,7 @@ def _mk_agent(db, agent_id, caps=None, bound=None, status="online",
         capabilities=json.dumps(caps or []),
         bound_tools=json.dumps(bound or []),
         status=status,
-        last_heartbeat_at=last_hb or datetime.utcnow(),
+        last_heartbeat_at=last_hb or utcnow(),
         today_calls=today_calls,
     )
     db.add(a)
@@ -198,10 +199,10 @@ class TestTaskMigrator:
         _mk_agent(db, "agent-alive", caps=["search"])
         # 超时 200 秒
         _mk_agent(db, "agent-stale", caps=["search"],
-                  last_hb=datetime.utcnow() - timedelta(seconds=200))
+                  last_hb=utcnow() - timedelta(seconds=200))
         # 已 offline 的不应被扫到
         _mk_agent(db, "agent-off", caps=["search"], status="offline",
-                  last_hb=datetime.utcnow() - timedelta(seconds=9999))
+                  last_hb=utcnow() - timedelta(seconds=9999))
         found = migrator.find_timed_out_agents(db, timeout_seconds=90)
         assert [a.agent_id for a in found] == ["agent-stale"]
 
@@ -237,7 +238,7 @@ class TestTaskMigrator:
         migrator = TaskMigrator()
         # 一个超时 old，一个健康 new
         _mk_agent(db, "old-1", caps=["search"],
-                  last_hb=datetime.utcnow() - timedelta(seconds=300))
+                  last_hb=utcnow() - timedelta(seconds=300))
         _mk_agent(db, "new-1", caps=["search"])
         # old-1 有一个 working 任务
         db.add(TaskRecord(target_agent_id="old-1", skill="search", state="working"))
@@ -257,7 +258,7 @@ class TestTaskMigrator:
         migrator = TaskMigrator()
         # 只有一个超时 agent，没有其他健康候选
         _mk_agent(db, "lonely", caps=["search"],
-                  last_hb=datetime.utcnow() - timedelta(seconds=300))
+                  last_hb=utcnow() - timedelta(seconds=300))
         report = migrator.reassign_stale_tasks(db, timeout_seconds=90)
         assert "lonely" in report["no_candidate"]
         # 仍然标记 offline

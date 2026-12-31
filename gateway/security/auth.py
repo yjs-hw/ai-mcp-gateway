@@ -81,13 +81,6 @@ def authenticate(
     查找使用不可逆 SHA-256 索引；旧库明文/旧版密文自动懒迁移到
     AES-256-GCM v2 密文。数据库落盘内容不再包含可直接使用的明文 Key。
     """
-    # 碎片化完整性校验点（轻量采样；失败在生产环境延迟后退出）
-    try:
-        from gateway.security.integrity import scattered_check
-        scattered_check("auth")
-    except Exception:  # noqa: BLE001
-        pass
-
     if not api_key:
         raise GatewayError("缺少 API 密钥（X-API-Key）", 401, "unauthorized")
 

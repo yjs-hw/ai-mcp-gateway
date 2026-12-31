@@ -40,13 +40,6 @@ class Scheduler:
         key: str = "default",
     ) -> Optional[object]:
         """从候选通道中选择一个。channels 为已启用且熔断放行的通道。"""
-        # 碎片化完整性校验点（调度决策处）
-        try:
-            from gateway.security.integrity import scattered_check
-            scattered_check("scheduler")
-        except Exception:  # noqa: BLE001
-            pass
-
         if not channels:
             return None
         if len(channels) == 1:

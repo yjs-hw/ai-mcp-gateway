@@ -85,13 +85,6 @@ def evaluate_detections(
     - 无命中 -> allow
     动作优先级：block > redact > flag > allow（同一输入同时命中时取最高处置）。
     """
-    # 碎片化完整性校验点（策略决策处）
-    try:
-        from gateway.security.integrity import scattered_check
-        scattered_check("policy")
-    except Exception:  # noqa: BLE001
-        pass
-
     pol = policy or DEFAULT_POLICY
     decisions: list[Decision] = []
     redactions: list[str] = []

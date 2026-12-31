@@ -13,11 +13,12 @@ import asyncio
 import hashlib
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.models import AgentRegistry, TaskEvent, TaskRecord
 from gateway.store import kv_store
 
@@ -200,7 +201,7 @@ class TaskMigrator:
                                db: Session,
                                timeout_seconds: int = 90) -> list[AgentRegistry]:
         """扫描 status==online 且 last_heartbeat_at 超过阈值的 Agent。"""
-        threshold = datetime.utcnow() - timedelta(seconds=timeout_seconds)
+        threshold = utcnow() - timedelta(seconds=timeout_seconds)
         return (
             db.query(AgentRegistry)
             .filter(AgentRegistry.status == "online",
@@ -244,7 +245,7 @@ class TaskMigrator:
         moved = 0
         for t in tasks:
             t.target_agent_id = new_agent_id
-            t.updated_at = datetime.utcnow()
+            t.updated_at = utcnow()
             ev = TaskEvent(task_id=t.task_id,
                            from_state="working",
                            to_state="working",

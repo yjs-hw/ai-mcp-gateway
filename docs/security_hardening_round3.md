@@ -60,7 +60,7 @@ Baseline: `0.2.0-alpha` (`dfac167`). This release merges the 2026-12-29 hardenin
 8. **Tenant-admin read scope**: writes are denied by default; tenants/apps/agents/tickets are filtered, but billing/audit exports and some dashboards are not fully tenant-filtered.
 9. **Provider invoice amount**: L1 verifies provider usage × configured gateway price = recorded cost; it does not read DeepSeek invoices. Configured price is not an invoice reconciliation.
 10. **PostgreSQL live run, Docker/Helm, independent audit, production traffic**: no local PG/Docker/cluster, still unverified.
-11. **Open-source vs commercial licensing cleanup**: `license.py`, runtime random `os._exit` in `integrity.py`, legacy `db_crypt.py` behavior were not removed/split this round; this needs a product/licensing decision.
+11. **Open-source vs commercial licensing cleanup (completed after round 3)**: `license.py` (commercial key verification/issuance) and `machine_id.py` (hardware binding) were removed from the MIT tree; `integrity.py` now performs only a read-only startup advisory check (no request-path sampling, random delay or forced process exit); `db_crypt.py` no longer offers XOR file obfuscation or a misleading SQLCipher `connect_args` helper, and documents real SQLCipher (`PRAGMA key` / `sqlite+pysqlcipher`) usage while keeping AES-GCM file sealing. See `tests/test_open_source_scope.py`, `tests/test_coverage_integrity.py` and `tests/test_coverage_db_crypt.py`.
 12. **Other**: tool_monitor can only monitor body size/error codes for built-ins without an explicit output schema; Linux CI covers Python 3.10–3.13 while local Windows ran 3.13; `datetime.utcnow` warnings remain.
 
 ## 3. Verification record

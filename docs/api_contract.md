@@ -111,43 +111,93 @@
 
 ---
 
-## 4. 三步接入向导
+## 4. 三步接入向导（真实模型通道）
 
 ### GET /admin/onboarding/scenarios（require_admin）
 **响应 200：**
 ```json
 [
-  {"key": "home_inventory", "name": "家庭物品管家",
-   "tools": [{"name": "inventory_add", "description": "...", "risk_level": "low"}],
+  {"key": "gov_query", "name": "政务/金融查询助手", "level": 1, "level_name": "只读辅助",
+   "tools": [{"name": "list_files", "description": "列出工作区内的公开文档", "risk_level": "low"},
+             {"name": "current_time", "description": "读取当前日期与时间", "risk_level": "low"}],
+   "policy_profile": "fintech"},
+  {"key": "cs_ticket", "name": "智能客服工单", "level": 2,
+   "tools": [{"name": "list_files", ...}, {"name": "write_text_file", ...}],
    "policy_profile": "standard"},
-  {"key": "customer_service", "name": "智能客服", "tools": [...], "policy_profile": "standard"},
-  {"key": "agent_tool", "name": "Agent工具调用", "tools": [...], "policy_profile": "basic"}
+  {"key": "finance_expense", "...": "..."},
+  {"key": "ops_orchestrator", "...": "..."},
+  {"key": "classified_docs", "...": "..."}
 ]
 ```
+五个场景的 `tools` 全部是**真实内置可执行工具**（`list_files`、`current_time`、
+`calculator`、`write_text_file`、`search_files`、`read_text_file`），不再包含
+`policy_search` / `inventory_add` 等无执行器的演示工具。
 
 ### POST /admin/onboarding/generate（require_admin_write）
-未配真实 Key（api_key 空或以 REPLACE 开头）也能走通：自动建演示 Agent + 示例工具 + 示例策略。
+真实闭环：必须提供真实模型 API Key（演示上游已移除）。接口创建一个**禁用中的
+模型通道草稿**，并创建/复用当前租户下绑定真实内置工具的 Agent；不会创建任何
+`is_demo` 工具，也不会把占位 Key 当成真实通道。
 **请求体：**
 ```json
-{"scenario": "home_inventory", "use_demo_upstream": true, "api_key": ""}
+{
+  "scenario": "gov_query",
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "base_url": "https://api.deepseek.com/v1",
+  "api_key": "<real model key>",
+  "tenant_id": null
+}
 ```
+`provider` 必须是已注册适配器（`deepseek` / `openai` / `qwen` / `ernie`）；
+`base_url` 必须包含实际 API 路径（例如 OpenAI 兼容端点以 `/v1` 结尾）；
+`tenant_id` 为空时使用第一个启用中的租户。`use_demo_upstream=true` 会返回
+400 `onboarding_demo_removed`；缺少真实 Key 返回 400 `onboarding_api_key_required`。
+
 **响应 200：**
 ```json
 {
   "agent_id": "agent-xxx",
-  "agent_name": "家庭物品管家演示Agent",
+  "agent_name": "政务/金融查询助手Agent",
+  "tenant_id": "tenant-id",
+  "channel_id": "channel-id",
+  "channel_name": "向导-gov_query-ab12cd",
+  "channel_enabled": false,
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "base_url": "https://api.deepseek.com/v1",
   "credential": "agc-xxx",       // 新建时返回；复用已存在 Agent 时为 null
-  "tools": [{"name": "inventory_add", "description": "...", "risk_level": "low"}],
-  "policy": {"policy_profile": "standard", "allowed_actions": "query,...",
-             "amount_threshold": 500.0, "rate_limit": 60},
-  "code_snippet": "curl -X POST ... -H \"X-API-Key: REPLACE-WITH-YOUR-KEY\" ...",
-  "test_required": true
+  "tools": [{"name": "list_files", "description": "列出工作区内的公开文档", "risk_level": "low"},
+            {"name": "current_time", "description": "读取当前日期与时间", "risk_level": "low"}],
+  "policy": {"policy_profile": "fintech", "allowed_actions": "query,get,list",
+             "amount_threshold": 0.0, "rate_limit": 30},
+  "policy_note": "policy 为场景建议画像；实际授权仍以已配置的工具策略为准。",
+  "code_snippet": "curl -X POST http://<当前请求 Host>/v1/tools/call -H \"X-API-Key: <当前租户 Key>\" -d '{...list_files...}'",
+  "test_required": true,
+  "next_step": "调用 /admin/onboarding/test（带 agent_id 与 channel_id）..."
 }
 ```
+`code_snippet` 使用当前请求的真实 Host/端口与当前租户 API Key，可直接执行；它
+包含敏感凭据，只应在管理员本机查看，不要写入文档或 Issue。
 
 ### POST /admin/onboarding/test（require_admin）
-**请求体：** `{"agent_id": "agent-xxx"}`
-**响应 200：** `{"ok": true, "detail": "演示调用成功（0.0ms），Agent ... 已就绪"}`
+**请求体：** `{"agent_id": "agent-xxx", "channel_id": "channel-id"}`
+`channel_id` 可省略；省略时沿用旧的“测试已启用且 ready 的通道”行为；传入时测试
+指定草稿通道，**只有真实调用上游成功才将其 `enabled=true`**。
+
+**响应 200（真实成功）：**
+```json
+{"ok": true, "stage": "model", "agent_id": "agent-xxx",
+ "channel_id": "channel-id", "channel_enabled": true,
+ "provider": "deepseek", "model": "deepseek-chat",
+ "latency_ms": 812.5, "detail": "真实上游 deepseek/deepseek-chat 连通（812ms）"}
+```
+
+**响应 200（无真实通道 / 上游失败）：**
+```json
+{"ok": false, "stage": "model", "channel_id": "channel-id",
+ "detail": "真实上游调用失败：..."}
+```
+失败时草稿通道保持禁用；绝不返回“演示调用成功”。
 
 ---
 

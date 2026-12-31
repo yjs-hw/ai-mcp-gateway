@@ -129,22 +129,16 @@ def test_onboarding_scenarios(client):
 
 
 def test_onboarding_generate_and_test(client):
+    # 演示向导已移除：缺真实 Key / 显式 demo 都必须拒绝，不能创建演示 Agent 或工具。
     r = client.post("/admin/onboarding/generate", headers=MASTER,
                     json={"scenario": "gov_query", "use_demo_upstream": True})
-    assert r.status_code == 200, r.text
-    d = r.json()
-    assert d["agent_id"].startswith("agent-")
-    assert d["test_required"] is True
-    assert "code_snippet" in d and "X-API-Key" in d["code_snippet"]
-    assert d["policy"]["policy_profile"] == "fintech"
-    agent_id = d["agent_id"]
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "onboarding_demo_removed"
 
-    r = client.post("/admin/onboarding/test", headers=MASTER, json={"agent_id": agent_id})
-    assert r.status_code == 200
-    # v1.4：没有真实模型通道时不再假装“演示调用成功”，而是明确返回失败原因
-    body = r.json()
-    assert body["ok"] is False
-    assert "真实" in body["detail"]
+    r = client.post("/admin/onboarding/generate", headers=MASTER,
+                    json={"scenario": "gov_query"})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "onboarding_api_key_required"
 
 
 def test_audit_and_billing_csv_export(client):

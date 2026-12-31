@@ -1,108 +1,55 @@
-"""DB 加密降级层。
+"""数据库落盘加密辅助（可选；MIT 开源版不含自写混淆）。
 
-策略：
-  1. 生产首选 SQLCipher（pip install pysqlcipher3），用 `PRAGMA key=...` 开启透明加密。
-     本仓库 Linux 开发环境大概率装不上 pysqlcipher3，故默认走降级路径。
-  2. 降级：文件级 XOR 混淆层。写盘前 XOR、读盘后还原。
-     通过环境变量 GATEWAY_DB_XOR_KEY 启用；:memory: / 测试库路径自动跳过。
+本模块**不**提供 XOR 文件混淆，也不提供 ``connect_args={"key": ...}`` 这类
+伪 SQLCipher 接口——``sqlite3.connect()`` 不接受该参数，会直接抛 TypeError，
+而且 XOR 也不具备加密强度。开源版只保留两项真实能力：
 
-注意：
-  - 本模块**不**自动挂钩 SQLAlchemy engine（避免破坏既有 78 个用例与 WAL 语义）。
-  - 生产开启路径：在 init_db() 之前调用 maybe_apply_xor_to_file()，
-    或在部署脚本里先跑一次 xor_obfuscate_file() 加密存量库；启动前调用
-    xor_deobfuscate_file() 还原为标准 sqlite，由 SQLAlchemy 正常打开。
-  - 测试路径：未设置 GATEWAY_DB_XOR_KEY 时所有函数为 no-op，零侵入。
+1. **SQLCipher 驱动探测**（``has_sqlcipher``）。
+   SQLite 透明加密由 SQLCipher 提供，本模块不会自动挂钩 SQLAlchemy engine。
+   真实接入二选一（均需自行安装可选依赖，不在 requirements.txt 中）：
+
+   a) SQLCipher DBAPI：
+      ``from sqlcipher3 import dbapi2 as sqlcipher``（或 ``pysqlcipher3.dbapi2``）
+      ``conn = sqlcipher.connect("/abs/path/gateway.db")``
+      ``conn.execute("PRAGMA key = 'passphrase'")``（必须在任何 SQL 之前执行）
+
+   b) SQLAlchemy 的 ``sqlite+pysqlcipher`` 方言，把口令放在连接串里：
+      ``create_engine("sqlite+pysqlcipher://:passphrase@//abs/path/gateway.db")``
+      SQLAlchemy 会优先加载 ``sqlcipher3``，否则回退到 ``pysqlcipher3``。
+
+   注意：``GATEWAY_REQUIRE_ENCRYPTED_DB=1`` 只检查驱动是否存在，并不会改变
+   ``DATABASE_URL``；真正落盘加密需要把 ``DATABASE_URL`` 配成上面的
+   ``sqlite+pysqlcipher`` 连接串（或自行用 SQLCipher DBAPI 建连）。
+
+2. **停机封装**（``seal_file`` / ``unseal_file``）。
+   用 AES-256-GCM 把已落盘的 sqlite 文件整体加密为 ``.sealed``（或还原），
+   口令来自 ``GATEWAY_DB_SEAL_KEY`` 或显式参数。它是“停服后加封、启动前解封”的
+   文件级封装，不能与 SQLCipher 同时用于同一个库。
+
+未设置封存口令时所有函数均为 no-op / 返回 False，对现有运行与测试路径零侵入。
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-XOR_KEY_ENV = "GATEWAY_DB_XOR_KEY"
-
-
-def _xor_bytes(data: bytes, key: bytes) -> bytes:
-    if not key:
-        return data
-    klen = len(key)
-    return bytes(b ^ key[i % klen] for i, b in enumerate(data))
-
-
-def _load_key() -> bytes | None:
-    k = os.environ.get(XOR_KEY_ENV, "").strip()
-    if not k:
-        return None
-    return k.encode("utf-8")
-
-
-def _is_real_file_db(url_or_path: str) -> bool:
-    if not url_or_path:
-        return False
-    if ":memory:" in url_or_path:
-        return False
-    return True
-
-
-def xor_obfuscate_file(path: str | os.PathLike, key: bytes | None = None) -> bool:
-    """对落盘文件做 XOR 混淆（就地）。返回是否执行。"""
-    p = Path(path)
-    if not p.exists() or p.is_dir():
-        return False
-    key = key or _load_key()
-    if not key:
-        return False
-    raw = p.read_bytes()
-    p.write_bytes(_xor_bytes(raw, key))
-    logger.info("[db_crypt] XOR obfuscated %s", p)
-    return True
-
-
-def xor_deobfuscate_file(path: str | os.PathLike, key: bytes | None = None) -> bool:
-    """XOR 还原（与混淆互为逆操作）。"""
-    return xor_obfuscate_file(path, key=key)
-
-
-def maybe_apply_xor_to_database_url(database_url: str) -> bool:
-    """根据 database_url 决定是否对底层 sqlite 文件做 XOR。
-
-    - 未设置 GATEWAY_DB_XOR_KEY -> no-op（默认，测试/CI 全透明）。
-    - :memory: / 空路径 -> no-op。
-    - 否则对文件做 XOR（生产部署由外部脚本在启动前调用一次即可）。
-    """
-    if not _is_real_file_db(database_url):
-        return False
-    if not database_url.startswith("sqlite:///"):
-        return False
-    rel = database_url.replace("sqlite:///", "", 1)
-    return xor_obfuscate_file(rel)
-
 
 # ----------------------------------------------------------------------
-# SQLCipher 探测（预留生产路径）
+# SQLCipher 探测（真实 SQLCipher 接入说明见模块 docstring）
 # ----------------------------------------------------------------------
 def has_sqlcipher() -> bool:
-    try:
-        import pysqlcipher3  # noqa: F401
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def build_sqlcipher_connect_args() -> dict:
-    """若启用 SQLCipher，返回需要追加到 connect_args 的 PRAGMA key 字典。
-
-    生产接入示例（在 gateway/database.py 中按需启用）::
-
-        if settings.database_url.startswith("sqlite") and db_crypt.has_sqlcipher():
-            connect_args.update(db_crypt.build_sqlcipher_connect_args())
-    """
-    key = os.environ.get("GATEWAY_DB_SQLCIPHER_KEY", "").strip()
-    if not key:
-        return {}
-    return {"key": key}
+    """探测可用的 SQLCipher DBAPI：``sqlcipher3`` 优先，其次 ``pysqlcipher3``。"""
+    for module in ("sqlcipher3", "pysqlcipher3.dbapi2"):
+        try:
+            importlib.import_module(module)
+            return True
+        except Exception:  # noqa: BLE001 - 可选依赖缺失或原生库不可用时视为未安装
+            continue
+    return False
 
 
 # ---------------------------------------------------------------------------

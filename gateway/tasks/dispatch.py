@@ -9,11 +9,11 @@
 """
 import json
 import uuid
-from datetime import datetime
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from gateway.timeutil import utcnow
 from gateway.models import AgentRegistry, TaskEvent, TaskRecord
 from gateway.tasks import state as S
 from gateway.tasks.distributed import (
@@ -110,12 +110,12 @@ def transition(
         raise ValueError(f"illegal transition: {frm} -> {to}")
     _write_event(db, task_id, frm, to, note)
     task.state = to
-    task.updated_at = datetime.utcnow()
+    task.updated_at = utcnow()
     if to == S.INPUT_REQUIRED:
         task.result_type = "input_required"
     elif to in (S.COMPLETED, S.FAILED, S.CANCELED, S.REJECTED):
         task.inflight = 0
-        task.completed_at = datetime.utcnow()
+        task.completed_at = utcnow()
         if to == S.COMPLETED:
             task.result_type = "complete"
     db.commit()
@@ -158,7 +158,7 @@ def create_task(
         _write_event(db, task.task_id, S.SUBMITTED, S.REJECTED,
                      f"no online agent for skill={skill}")
         task.state = S.REJECTED
-        task.completed_at = datetime.utcnow()
+        task.completed_at = utcnow()
         db.commit()
         db.refresh(task)
         fire_task_saved(task)

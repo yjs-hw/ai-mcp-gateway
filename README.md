@@ -1,8 +1,8 @@
 # AI MCP Gateway · An MCP-aware AI gateway for governed Agent tool use
 
-> **Version 0.3.1-alpha (PostgreSQL compatibility fix + infrastructure CI)** · MIT License
+> **Version 0.3.2-alpha (real-channel onboarding, concurrency-safe idempotency, MIT cleanup, S5 live checks)** · MIT License
 >
-> Builds on 0.3.0-alpha (2026-12-31 security hardening + real-model L1). This patch fixes a PostgreSQL schema bug found by a real 0.2.0-alpha → 0.3.1-alpha upgrade run, adds CI jobs for PostgreSQL 16, official Redis 7 and a real Docker image build/container smoke, and re-runs L1 with a real local Ollama (**44 pass / 0 fail / 1 blocked**). **Public httpbin redirect-to-loopback (403 at the provider), Helm cluster install, Docker Compose full stack, production traffic, independent security audit and provider invoice reconciliation are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
+> Builds on 0.3.1-alpha (PostgreSQL fix + infrastructure CI). This release makes the onboarding wizard create a real model channel (disabled until a real upstream test succeeds) with real built-in tools, closes concurrent/streaming/tool idempotency and pre-execution `tool_monitor` quarantine, removes commercial-license/hardware-binding/self-termination code from the MIT tree, adds a two-process official-Redis-7 CI check, and extends real-model L1 with **S5-01…S5-04**. Latest full L1: **48 pass / 0 fail / 1 blocked** (public httpbin redirect-to-loopback only). **Helm cluster install, Docker Compose full stack, production traffic, independent security audit, provider invoice reconciliation and a controllable public 302 endpoint are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
 
 AI MCP Gateway sits between applications/agents and model providers/MCP tool servers. It governs routing, tool authorization, human confirmation, cache isolation, cost, audit and data flow as one auditable chain.
 
@@ -21,7 +21,7 @@ It is **not** a general-purpose Agent app and does not train models. Its focus i
 | Target profiles | Six presets (`solo / micro / smb / classified / platform / campus`); impact preview, real before/after snapshot history and rollback, audit |
 | Personal MCP Harness | `/ui/` workbench: real built-in tools, connection generator, one-line Claude Code config, local session history, real diff for pending write operations, failure guidance and request trace |
 | Readiness and self-check | Real service/admin/model/identity/real-Q&A checks; privacy summary and cache clearing; basic isolation checks; mock channels are never reported as real models |
-| Live verification (L1) | `scripts/live_verify.py` executes real model/MCP/DNS-SSRF/key-rotation/Redis checks; missing prerequisites become `blocked`, never fabricated; emits JSON/Markdown reports with commit, timestamps and real values |
+| Live verification (L1) | `scripts/live_verify.py` executes real model/MCP/DNS-SSRF/key-rotation/Redis checks plus S5 real-model bypass regressions (classified stream/non-stream, cross-tenant confirm, Agent dual approval, concurrent idempotency/quota, semantic-cache isolation); missing prerequisites become `blocked`, never fabricated; emits JSON/Markdown reports with commit, timestamps and real values |
 
 ## Architecture
 
@@ -127,17 +127,21 @@ After registration:
 - HTTP MCP: `{"name":"my-http-mcp","transport":"http","url":"https://mcp.example.com/mcp","auth_token":"..."}`. Outbound SSRF checks apply; loopback/private/link-local/CGNAT targets are blocked unless listed in `SSRF_ALLOW_HOSTS=host1,host2` (hostnames only, no scheme/port).
 - Security boundary: stdio MCP is equivalent to letting an administrator run commands locally; register only trusted servers and protect the admin key like shell access.
 
+### Real-channel onboarding wizard
+
+`POST /admin/onboarding/generate` requires a real model `api_key` (plus `provider`/`model`/optional `base_url`); the demo-upstream path is rejected with `400 onboarding_demo_removed`. It creates the Agent, policies and a **disabled** real `ModelChannel` bound to real built-in tools (`list_files`, `read_text_file`, `search_files`, `write_text_file`, `calculator`, `current_time`) and returns a `code_snippet` for the current host/port and newly created tenant key. `POST /admin/onboarding/test` makes a real upstream call; only on success is that channel enabled. A failure returns `ok:false` and leaves the channel disabled. The evidence command is `python scripts/verify_onboarding.py` (fresh DB + real DeepSeek key from process environment; never prints keys or the snippet). Contract details: [`docs/api_contract.md`](docs/api_contract.md) section 4.
+
 ## Open-source scope and real data
 
-- The repository **does not contain** real model API keys, real user data, generated SQLite/PostgreSQL databases, logs, `admin_key.txt`, `master_key.txt`, `admin_auditor_key.txt` or license private keys.
-- License signing tooling (`license_tool/`) and private materials are not in the public tree; source runs do not enforce a license.
+- The repository **does not contain** real model API keys, real user data, generated SQLite/PostgreSQL databases, logs, `admin_key.txt`, `master_key.txt`, `admin_auditor_key.txt` or private signing keys.
+- The MIT edition has **no commercial licensing, machine binding, license activation or runtime self-termination (DRM)**. Commercial license verification/signing modules and hardware machine-ID collection are not part of this tree; integrity checking is limited to a one-time startup advisory warning (`gateway/security/integrity.py`) and never blocks requests or exits. Private license-signing material, if any, is not published.
 - Personal thesis/templates and legacy demo pages are not published.
 - Tests use temporary SQLite, local mock upstreams and fixtures. They prove engineering contracts and regression behavior, **not** real-provider compatibility or production safety.
 - This alpha makes no SLA, certification or high-availability promise; perform your own security, load, compliance and backup drills before production use.
 
 ## Quality and testing
 
-Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) (section 9 is current) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
+Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) (section 10 is current) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
 
 ### L0 offline regression (guards against regressions, not live evidence)
 
@@ -158,14 +162,14 @@ python -m pip_audit -r requirements.txt --progress-spinner off
 python scripts/check_release.py
 ```
 
-Current L0 baseline (0.3.1-alpha, run locally on Windows / Python 3.13.9, 2026-12-31):
+Current L0 baseline (0.3.2-alpha, run locally on Windows / Python 3.13.9, 2026-12-31):
 
-- **740 passed**: the 738 tests from 0.3.0-alpha plus 2 PostgreSQL schema-width regression tests.
-- Coverage: total **78.20%** (8941/11434), `gateway/security` **87.08%** (1732/1989), `gateway/mcp` including `mcp_bridge.py` **80.83%** (1417/1753); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
+- **755 passed**. Compared with 0.3.1-alpha's 740, the suite replaces the commercial-license test module with MIT-scope tests and adds 38 tests (25 S5 live-verification metadata/helper tests, 5 idempotency/concurrency tests, 3 real-HTTP onboarding tests, 5 Redis cross-process verifier tests) plus open-source-scope/integrity assertions.
+- Coverage: total **78.43%** (8928/11384), `gateway/security` **88.97%** (1557/1750), `gateway/mcp` including `mcp_bridge.py` **80.90%** (1419/1754); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
 - Ruff passed; Bandit medium/high = 0; `pip-audit` found no known vulnerabilities; offline smoke passed; release gate passed.
-- GitHub Actions runs Python 3.10/3.11/3.12/3.13 regression, lint/security/coverage/smoke, PostgreSQL 16 + official Redis 7 integration, and Docker build + container smoke (7 jobs); see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [run #6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987).
+- GitHub Actions runs Python 3.10/3.11/3.12/3.13 regression, lint/security/coverage/smoke, PostgreSQL 16 + official Redis 7 integration (including the new two-gateway cross-process rate-limit check), and Docker build + container smoke; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-These tests use temporary SQLite, local mock upstreams and fixtures unless a dedicated CI job states otherwise; they prove engineering contracts and regressions, not production safety. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)); the PostgreSQL migration bug and CI additions are described in [`docs/RELEASE_NOTES_0.3.1-alpha.md`](docs/RELEASE_NOTES_0.3.1-alpha.md).
+These tests use temporary SQLite, local mock upstreams and fixtures unless a dedicated CI job states otherwise; they prove engineering contracts and regressions, not production safety. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)); this release's changes are described in [`docs/RELEASE_NOTES_0.3.2-alpha.md`](docs/RELEASE_NOTES_0.3.2-alpha.md).
 
 ### L1 live verification (`scripts/live_verify.py`)
 
@@ -184,11 +188,13 @@ Additional infrastructure checks (CI uses disposable services):
 
 ```bash
 python scripts/verify_infra.py    # DATABASE_URL=postgresql+psycopg://... and REDIS_URL=redis://...
+python scripts/verify_redis_replicas.py   # two real gateway processes sharing Redis; CI uses official redis:7
+python scripts/verify_onboarding.py       # fresh DB + real model key from env; real channel draft → test → snippet call
 helm lint deploy/helm/ai-gateway
 helm template ai-gateway deploy/helm/ai-gateway
 ```
 
-`scripts/verify_infra.py` passed locally against PostgreSQL 16.16 and passed in CI against `postgres:16` and official `redis:7` service containers; Helm 3.21.3 lint and default/portable template rendering passed locally.
+`scripts/verify_infra.py` passed locally against PostgreSQL 16.16 and in CI against `postgres:16` and official `redis:7` service containers. `scripts/verify_redis_replicas.py` starts two real gateway processes against a shared database and Redis, alternates six requests (all HTTP 200), then records real HTTP 429 from both processes and checks the Redis counter. It passed locally on PostgreSQL + Memurai 7.2.5-compatible and on shared SQLite; the official `redis:7` run is part of the CI `infra` job. `scripts/verify_onboarding.py` passed against the real DeepSeek API: a fresh database created a disabled real channel with real built-in tools, the real upstream test enabled it, and executing the returned snippet's URL/header/body returned HTTP 200. Helm 3.21.3 lint and default/portable template rendering passed locally.
 
 **Full run on 2026-12-31** (version `0.3.1-alpha`, commit `6a9d835`, generated `2026-12-31T11:42:43+00:00`; Windows, Python 3.13.9, Node v26.15.1, uvx 0.14.0, Memurai 4.1.2 / Redis 7.2.5 compatible; real model DeepSeek API `deepseek-chat`; real Ollama v0.1.48 with `qwen2:0.5b`; configured L1 price 0.001/0.002 per 1000 tokens; full commit and evidence in the report):
 
@@ -263,23 +269,24 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 
 **Known limitations**
 
-- 0.3.1-alpha is a preview without production load or independent security audit; real model and real Ollama L1 passed locally, but httpbin redirect-to-loopback, Helm cluster install, Docker Compose full stack, production traffic and provider invoice reconciliation remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 9.
+- 0.3.2-alpha is a preview without production load or independent security audit; real model, official MCP, real Ollama, real model S5 bypass regressions and Memurai multi-process L1 passed locally, but httpbin redirect-to-loopback (provider returns 403 for loopback targets), Helm cluster install, Docker Compose full stack, production traffic and provider invoice reconciliation remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 10.
 - The Agent loop is non-streaming with a default step limit of 4 (configurable); personal workbench session history stays in browser localStorage.
 - Exact/semantic caching is on by default; see `docs/personal_mcp_harness.md` for isolation and no-cache rules; audit logs have no automatic retention cleanup yet.
-- Shared multi-instance state only covers profiles/route versions (shared DB), handles (kv_store) and Redis-backed rate limiting when configured; circuit-breaker stats, tool_monitor profiles and semantic-cache index are per process. A2A long-chain delegation, task suspension/resume, full HTTP MCP session/SSE and tool-level idempotency are not complete.
+- Shared multi-instance state only covers profiles/route versions (shared DB), handles (kv_store) and Redis-backed rate limiting when configured; circuit-breaker stats, tool_monitor profiles and semantic-cache index are per process. Idempotency is now concurrency-safe for chat, streaming and tool calls (Redis/`kv_store` processing placeholder + replay), but A2A long-chain delegation, task suspension/resume, full HTTP MCP session/SSE, stdio process pooling, external MCP write diff preview and complete tenant-admin read scoping are not complete.
 - This repository is not distributed on PyPI; install from source or package. `requirements.txt` pins audited versions; re-run CI and security checks when upgrading.
 - Third-party model/MCP services, Redis, PostgreSQL and container platforms are the deployer's responsibility.
 
 ## Documentation
 
-- [0.3.1-alpha release notes](docs/RELEASE_NOTES_0.3.1-alpha.md) · [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
+- [0.3.2-alpha release notes](docs/RELEASE_NOTES_0.3.2-alpha.md) · [0.3.1-alpha release notes](docs/RELEASE_NOTES_0.3.1-alpha.md) · [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
 - [Personal MCP Harness](docs/personal_mcp_harness.md): workbench, real tools, request trace and approval preview
 - [API contract](docs/api_contract.md): endpoints, authentication, errors and protocols
 - [AI-native capabilities](docs/ai_native_v13.md): Agent loop, semantic tool recommendation, profiles and feedback
 - [Security upgrade notes](docs/security_upgrade.md): encryption, OAuth, TLS (v1.2)
 - [Security hardening notes](docs/security_hardening_fixes.md), [defect register](docs/defect_register.md), [round-3 hardening notes](docs/security_hardening_round3.md)
 - [Real-model L1 report](docs/live_verify_report.md): item-by-item values for model/MCP/SSRF/rotation/multi-instance
-- [Quality baseline and release record](docs/quality_baseline.md): measured results (section 9 current), fixes and known gaps
+- [Real-data test plan](docs/real_data_test_plan.md): original L1 acceptance criteria and baseline (moved into the repo)
+- [Quality baseline and release record](docs/quality_baseline.md): measured results (section 10 current), fixes and known gaps
 - [Helm chart](deploy/helm/ai-gateway/README.md)
 - [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md)
 
@@ -293,4 +300,4 @@ Reproducible Issues and focused Pull Requests are welcome. Read [`CONTRIBUTING.m
 
 [MIT License](LICENSE). Copyright (c) 2026 AI Gateway Contributors.
 
-**Version status**: `0.3.1-alpha` builds on `0.3.0-alpha` (security hardening + real-model L1) with a PostgreSQL schema-width fix, PostgreSQL upgrade verification and PostgreSQL/Redis/Docker CI jobs; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.
+**Version status**: `0.3.2-alpha` builds on `0.3.1-alpha` with real-channel onboarding, concurrency-safe idempotency, pre-execution tool-monitor quarantine, MIT license/integrity cleanup, S5 real-model bypass checks and official-Redis cross-process CI coverage; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.

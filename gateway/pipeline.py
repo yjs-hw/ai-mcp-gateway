@@ -379,6 +379,71 @@ class _IdempotentHit(Exception):
         self.data = data
 
 
+_IDEM_PROCESSING = {"__idem_state__": "processing"}
+_IDEM_TTL = 600
+_IDEM_LOCK_TTL = 60
+
+
+def _idem_is_processing(value: Any) -> bool:
+    return isinstance(value, dict) and value.get("__idem_state__") == "processing"
+
+
+async def _idem_finish(request: Request, prepared: "Prepared", final: Any) -> None:
+    """幂等请求成功完成：把最终响应原子替换占位键并清理请求状态。"""
+    key = getattr(request.state, "idem_claimed_key", "")
+    if not key or key != getattr(prepared, "idem_key", ""):
+        return
+    try:
+        await kv_store.set(
+            key,
+            json.dumps(final, ensure_ascii=False, default=str),
+            _IDEM_TTL,
+        )
+    except Exception:  # noqa: BLE001 - 幂等写回失败不应破坏已成功的响应
+        logger.warning("idempotency result store failed", exc_info=True)
+        try:
+            await kv_store.delete(key)
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        request.state.idem_claimed_key = ""
+
+
+async def _idem_abort(request: Request) -> None:
+    """失败/取消时释放处理中占位，避免调用方被锁到 TTL 到期。"""
+    key = getattr(request.state, "idem_claimed_key", "")
+    if not key:
+        return
+    try:
+        await kv_store.delete(key)
+    except Exception:  # noqa: BLE001
+        logger.warning("idempotency placeholder cleanup failed", exc_info=True)
+    finally:
+        request.state.idem_claimed_key = ""
+
+
+async def _idem_stream_wrap(
+    request: Request, prepared: "Prepared", gen: AsyncIterator[str]
+) -> AsyncIterator[str]:
+    """收集流式完整 SSE 事件序列，正常结束后写入幂等缓存；失败则释放占位。"""
+    events: list[str] = []
+    failed = False
+    try:
+        async for event in gen:
+            events.append(event)
+            yield event
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if failed or getattr(request.state, "idem_stream_failed", False):
+            await _idem_abort(request)
+        elif events:
+            await _idem_finish(request, prepared, {"__idem_sse__": events})
+        else:
+            await _idem_abort(request)
+
+
 def _apply_output_policy(data: dict, mask_map: dict, payload: dict) -> tuple[dict, Optional[DecisionEvent]]:
     """输出侧策略：还原占位符、二次脱敏、间接注入扫描、Schema 校验。"""
     from gateway.security.output_policy import apply_output_policy as _out
@@ -418,6 +483,7 @@ async def _prepare(
     payload: dict,
     interface: str,
     path: str,
+    stream: bool = False,
 ) -> Prepared:
     """认证 -> 权限 -> 签名 -> 限流 -> 幂等(检查) -> 脱敏 -> 注入 -> 预算检查。"""
     request_id = uuid.uuid4().hex
@@ -467,15 +533,36 @@ async def _prepare(
     import hashlib
 
     idem_store_key = ""
+    idem_legacy_key = ""
     idem_header = headers.get("Idempotency-Key")
     if idem_header:
         body_digest = hashlib.sha256(
             (raw_body or "").encode("utf-8", "replace")
         ).hexdigest()[:32]
-        idem_store_key = f"idem:{tenant.id}:{idem_header}:{body_digest}"
+        primary_key = f"idem:{tenant.id}:{idem_header}:{body_digest}"
+        if stream:
+            # 流式结果保存为完整 SSE 事件序列，使用独立键，避免把非流 JSON
+            # 当单帧 SSE 回放；同时仍读取旧版兼容键。
+            idem_store_key = f"idem:sse:{tenant.id}:{idem_header}:{body_digest}"
+            idem_legacy_key = primary_key
+        else:
+            idem_store_key = primary_key
         cached_idem = await kv_store.get(idem_store_key)
+        if not cached_idem and idem_legacy_key:
+            cached_idem = await kv_store.get(idem_legacy_key)
         if cached_idem:
-            raise _IdempotentHit(json.loads(cached_idem))
+            try:
+                cached_value = json.loads(cached_idem)
+            except (TypeError, ValueError):
+                cached_value = None
+            if _idem_is_processing(cached_value):
+                raise GatewayError(
+                    "相同 Idempotency-Key 的请求正在处理中，请稍后重试",
+                    409,
+                    "idempotency_in_progress",
+                )
+            if cached_value is not None:
+                raise _IdempotentHit(cached_value)
 
     # 5.1 租户 token 配额（放在幂等判定之后：重放已完成的请求不应被配额误杀）
     if (
@@ -572,6 +659,36 @@ async def _prepare(
 
     strategy = str(payload.pop("strategy", "smart"))
     scenario = str(payload.pop("scenario", "balanced"))
+    # 幂等占位放在全部前置校验之后、真正调用上游之前，保证并发同 key
+    # 只有一个请求能进入上游；后续失败由 handle/handle_stream 释放。
+    if idem_store_key:
+        claimed = await kv_store.set_nx(
+            idem_store_key,
+            json.dumps(_IDEM_PROCESSING),
+            _IDEM_LOCK_TTL,
+        )
+        if not claimed:
+            try:
+                cached_idem = await kv_store.get(idem_store_key)
+                if not cached_idem and idem_legacy_key:
+                    cached_idem = await kv_store.get(idem_legacy_key)
+                cached_value = json.loads(cached_idem) if cached_idem else None
+            except (TypeError, ValueError):
+                cached_value = None
+            if _idem_is_processing(cached_value):
+                raise GatewayError(
+                    "相同 Idempotency-Key 的请求正在处理中，请稍后重试",
+                    409,
+                    "idempotency_in_progress",
+                )
+            if cached_value is not None:
+                raise _IdempotentHit(cached_value)
+            raise GatewayError(
+                "相同 Idempotency-Key 的请求正在处理中，请稍后重试",
+                409,
+                "idempotency_in_progress",
+            )
+        request.state.idem_claimed_key = idem_store_key
     return Prepared(
         tenant, app, payload, request_id, session_id, strategy, scenario,
         mask_map=mask_map, chain=chain, agent=_agent_ctx,
@@ -840,7 +957,7 @@ def _translate_from_chat(protocol: str, data: dict, origin: dict) -> dict:
     return data
 
 
-async def handle(
+async def _handle_impl(
     request: Request,
     db: Session,
     raw_body: str,
@@ -943,7 +1060,9 @@ async def handle(
                 request_id=request_id, cache="hit",
                 protocol=protocol or "chat",
             )
-            return _translate_from_chat(protocol, cached, origin_payload) if protocol else cached
+            result = _translate_from_chat(protocol, cached, origin_payload) if protocol else cached
+            await _idem_finish(request, prepared, result)
+            return result
 
     # 7.1 语义缓存（语义相似重复请求，零上游调用；协议端点不走语义缓存，
     #     避免把 Chat 形状的缓存直接返回给 Anthropic/Responses 客户端）
@@ -967,7 +1086,9 @@ async def handle(
                 status_code=200,
                 is_cache_hit=True,
             )
-            return sema_entry["data"]
+            result = sema_entry["data"]
+            await _idem_finish(request, prepared, result)
+            return result
 
     # 8. 候选通道（按能力匹配 + 模型/别名解析）
     requested_model = payload.get("model")
@@ -1121,12 +1242,6 @@ async def handle(
                 await response_cache.set(cache_key, data)
             if cache_ok and not protocol and is_semantic_cacheable(payload) and interface == "chat":
                 await semantic_cache.store(payload, data, channel_id=channel.id, namespace=cache_ns)
-            if prepared.idem_key:
-                await kv_store.set(
-                    prepared.idem_key,
-                    json.dumps(final, ensure_ascii=False),
-                    600,
-                )
             # Responses API 服务端会话状态：保存「历史 + 本轮 assistant」
             if (
                 protocol == "responses"
@@ -1146,6 +1261,7 @@ async def handle(
             if cascaded and not protocol:
                 final = dict(final)
                 final["cascaded"] = True
+            await _idem_finish(request, prepared, final)
             observability.set_request_meta(request, request_id=request_id, cache="miss")
             return final
 
@@ -1189,13 +1305,28 @@ async def handle(
         if stale is not None:
             stale = dict(stale)
             stale["degraded"] = True
-            if protocol:
-                return _translate_from_chat(protocol, stale, origin_payload)
-            return stale
+            result = _translate_from_chat(protocol, stale, origin_payload) if protocol else stale
+            await _idem_finish(request, prepared, result)
+            return result
 
     raise GatewayError(
         f"所有模型通道均不可用：{last_error}", 503, "all_channels_failed"
     )
+
+
+async def handle(
+    request: Request,
+    db: Session,
+    raw_body: str,
+    payload: dict,
+    interface: str,
+) -> dict:
+    """非流入口：异常时释放幂等占位，避免失败请求把同 key 锁到 TTL。"""
+    try:
+        return await _handle_impl(request, db, raw_body, payload, interface)
+    except Exception:
+        await _idem_abort(request)
+        raise
 
 
 # ----------------------------------------------------------------------
@@ -1322,7 +1453,7 @@ async def _replay_stream_events(protocol: str, hit_data: dict, origin: dict):
         yield ev
 
 
-async def handle_stream(
+async def _handle_stream_impl(
     request: Request,
     db: Session,
     raw_body: str,
@@ -1339,7 +1470,7 @@ async def handle_stream(
     """
     try:
         prepared = await _prepare(
-            request, db, raw_body, payload, interface, request.url.path
+            request, db, raw_body, payload, interface, request.url.path, stream=True
         )
     except _IdempotentHit as hit:
         _release_stream_tx(db)
@@ -1350,6 +1481,10 @@ async def handle_stream(
         origin_for_replay = dict(payload or {})
 
         async def _cached() -> AsyncIterator[str]:
+            if isinstance(hit_data, dict) and isinstance(hit_data.get("__idem_sse__"), list):
+                for event in hit_data["__idem_sse__"]:
+                    yield str(event)
+                return
             if protocol in ("messages", "responses"):
                 try:
                     async for ev in _replay_stream_events(protocol, hit_data, origin_for_replay):
@@ -1773,6 +1908,7 @@ async def handle_stream(
                     pass
 
         except AdapterError as exc:
+            request.state.idem_stream_failed = True
             circuit_breaker.record_failure(channel.id)
             update_observations(
                 channel, False, (time.perf_counter() - start) * 1000
@@ -1782,16 +1918,32 @@ async def handle_stream(
             )
             yield _default_protocol_error(protocol, str(exc))
         except Exception as exc:  # noqa: BLE001
+            request.state.idem_stream_failed = True
             yield _default_protocol_error(protocol, f"流式转发异常：{exc}")
 
     _release_stream_tx(db)
-    return StreamResult(_run(), headers)
+    return StreamResult(_idem_stream_wrap(request, prepared, _run()), headers)
+
+
+async def handle_stream(
+    request: Request,
+    db: Session,
+    raw_body: str,
+    payload: dict,
+    interface: str = "chat",
+) -> StreamResult:
+    """流入口：返回响应前的异常也释放幂等占位；流内异常由包装器释放。"""
+    try:
+        return await _handle_stream_impl(request, db, raw_body, payload, interface)
+    except Exception:
+        await _idem_abort(request)
+        raise
 
 
 # ----------------------------------------------------------------------
 # MCP 工具调用治理链路
 # ----------------------------------------------------------------------
-async def handle_tool(
+async def _handle_tool_impl(
     request: Request,
     db: Session,
     raw_body: str,
@@ -1900,6 +2052,23 @@ async def handle_tool(
             error_message="demo_tool_disabled",
         )
         raise GatewayError("演示/占位工具已禁用，请接入真实工具", 403, "tool_demo_disabled")
+
+    # 6.0051 运行时行为监控：critical 画像在隔离 TTL 内拒绝再次执行，
+    # 不等到执行后才给出“建议降权”。TTL 到期后放行一次探测以验证是否恢复。
+    if settings.security_tool_monitor_enabled and tool_monitor.is_quarantined(
+        f"{tenant.id}:{tool.name}"
+    ):
+        await run_db(db, record_audit,
+            db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+            path=path, method=request.method, client_ip=client_ip, status_code=403,
+            tool_name=tool_name, tool_action=action, decision="deny",
+            error_message="tool_monitor_quarantined",
+        )
+        raise GatewayError(
+            "工具运行时行为异常（critical），已被隔离；请人工复核后再重试",
+            403,
+            "tool_quarantined",
+        )
 
     # 6.01 应用层句柄：续调用必须属于当前租户且工具一致
     incoming_handle_id = str(
@@ -2363,3 +2532,104 @@ async def handle_tool(
         "semantic_flagged": bool(semantic_flagged or tool_output_flagged),
         "request_id": request_id,
     }
+
+
+async def handle_tool(
+    request: Request,
+    db: Session,
+    raw_body: str,
+    payload: dict,
+    auto_confirm: bool = False,
+) -> dict:
+    """工具调用入口 + 幂等键。
+
+    并发同 Idempotency-Key 只有一个请求进入执行；其余等待方立即得到 409
+    `idempotency_in_progress`。成功结果按租户/应用/Agent/操作/请求体指纹缓存；
+    失败或取消时释放占位。幂等重放仍会重新校验身份、应用权限与签名。
+    """
+    headers = request.headers
+    idem_header = headers.get("Idempotency-Key")
+    if not idem_header:
+        return await _handle_tool_impl(request, db, raw_body, payload, auto_confirm)
+
+    tenant, app, agent = await run_db(db, _authenticate_request, db, headers)
+    if app is not None and "tools" not in app.permissions.split(","):
+        raise GatewayError("应用无权调用工具接口", 403, "permission_denied")
+    if tenant.signature_required or settings.signature_required:
+        await verify_request(
+            decrypt_token(tenant.secret or ""),
+            request.method,
+            request.url.path,
+            raw_body,
+            headers.get("X-Timestamp"),
+            headers.get("X-Nonce"),
+            headers.get("X-Signature"),
+        )
+
+    digest = hashlib.sha256(
+        (raw_body or "").encode("utf-8", "replace")
+    ).hexdigest()[:32]
+    op = "confirm" if auto_confirm else "call"
+    actor = f"{getattr(app, 'id', '-')}:{getattr(agent, 'agent_id', '-')}"
+    key = f"idem:tool:{op}:{tenant.id}:{actor}:{idem_header}:{digest}"
+
+    async def _read_cached() -> tuple[Any, bool]:
+        raw = await kv_store.get(key)
+        if not raw:
+            return None, False
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return None, True
+        if _idem_is_processing(value):
+            return None, True
+        return value, True
+
+    cached_value, exists = await _read_cached()
+    if exists:
+        if cached_value is None:
+            raise GatewayError(
+                "相同 Idempotency-Key 的工具调用正在处理中，请稍后重试",
+                409,
+                "idempotency_in_progress",
+            )
+        observability.set_request_meta(request, cache="idempotent")
+        return cached_value
+
+    claimed = await kv_store.set_nx(
+        key, json.dumps(_IDEM_PROCESSING), _IDEM_LOCK_TTL
+    )
+    if not claimed:
+        cached_value, exists = await _read_cached()
+        if exists and cached_value is not None:
+            observability.set_request_meta(request, cache="idempotent")
+            return cached_value
+        raise GatewayError(
+            "相同 Idempotency-Key 的工具调用正在处理中，请稍后重试",
+            409,
+            "idempotency_in_progress",
+        )
+
+    try:
+        result = await _handle_tool_impl(
+            request, db, raw_body, payload, auto_confirm
+        )
+    except BaseException:
+        try:
+            await kv_store.delete(key)
+        except Exception:  # noqa: BLE001
+            logger.warning("tool idempotency placeholder cleanup failed", exc_info=True)
+        raise
+    try:
+        await kv_store.set(
+            key,
+            json.dumps(result, ensure_ascii=False, default=str),
+            _IDEM_TTL,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("tool idempotency result store failed", exc_info=True)
+        try:
+            await kv_store.delete(key)
+        except Exception:  # noqa: BLE001
+            pass
+    return result

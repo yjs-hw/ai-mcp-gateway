@@ -3,7 +3,7 @@ import asyncio
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,6 +29,7 @@ from gateway.security.crypto import encrypt_token
 from gateway.security.policy_engine import redact_text
 from gateway.security.auth import authenticate_agent
 from gateway.store import RedisBackend, kv_store
+from gateway.timeutil import utcnow
 
 MASTER = {"X-Admin-Key": "gw-admin-master-key"}
 
@@ -211,7 +212,7 @@ def test_approval_ticket_is_single_use():
             status="approved",
             required=2,
             approvals="[]",
-            expires_at=datetime.utcnow() + timedelta(minutes=10),
+            expires_at=utcnow() + timedelta(minutes=10),
         )
         db.add(ticket)
         db.commit()

@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from gateway.database import Base  # noqa: E402
+from gateway.timeutil import utcnow  # noqa: E402
 from gateway.models import AgentRegistry, TaskRecord  # noqa: E402
 from gateway.security.desc_pinning import (  # noqa: E402
     compute_def_hash,
@@ -45,7 +46,7 @@ def _mk_agent(db, agent_id, caps=None, bound=None, status="online",
         capabilities=json.dumps(caps or []),
         bound_tools=json.dumps(bound or []),
         status=status,
-        last_heartbeat_at=last_hb or datetime.utcnow(),
+        last_heartbeat_at=last_hb or utcnow(),
         today_calls=today_calls,
     )
     db.add(a)

@@ -10,7 +10,7 @@ httpx==0.28.1
 redis==5.2.1
 python-multipart==0.0.32
 python-dotenv==1.2.5
-# AES-GCM token storage and license signature verification.
+# AES-GCM token storage and optional AES-GCM database-file sealing.
 cryptography==50.0.2
 # Optional PostgreSQL deployments; SQLite works without a server.
 psycopg[binary]==3.3.9
