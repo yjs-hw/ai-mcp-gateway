@@ -65,3 +65,95 @@ jobs:
             --cov-report=xml --cov-report=json:coverage.json
       - name: Check module coverage thresholds (total / security / mcp)
         run: python scripts/check_coverage.py --json coverage.json
+
+  infra:
+    name: PostgreSQL 16 + official Redis 7 integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gateway_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gateway_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Verify real PostgreSQL and official Redis 7
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gateway_ci
+          REDIS_URL: redis://127.0.0.1:6379/0
+          GATEWAY_MASTER_KEY_FILE: ${{ runner.temp }}/infra_master_key.txt
+          ADMIN_KEY_FILE: ${{ runner.temp }}/infra_admin_key.txt
+          ADMIN_AUDITOR_KEY_FILE: ${{ runner.temp }}/infra_auditor_key.txt
+        run: python scripts/verify_infra.py
+
+  docker:
+    name: docker build + container smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build --pull -t ai-mcp-gateway:ci .
+      - name: Run container and check health
+        run: |
+          set -euo pipefail
+          docker run -d --name ai-gateway-ci -p 18046:8000 \
+            -e GATEWAY_MASTER_KEY_FILE=/app/data/master_key.txt \
+            -e ADMIN_KEY_FILE=/app/data/admin_key.txt \
+            -e ADMIN_AUDITOR_KEY_FILE=/app/data/admin_auditor_key.txt \
+            -v ai-gateway-ci-data:/app/data \
+            ai-mcp-gateway:ci
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18046/health -o /tmp/ai-gateway-health.json; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            docker logs ai-gateway-ci || true
+            exit 1
+          fi
+          cat /tmp/ai-gateway-health.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("/tmp/ai-gateway-health.json").read_text())
+          assert data.get("status") == "ok", data
+          assert data.get("version") == "0.3.1-alpha", data
+          print("container health ok:", data["version"])
+          PY
+          docker logs ai-gateway-ci
+      - name: Clean up container
+        if: always()
+        run: |
+          docker rm -f ai-gateway-ci || true
+          docker volume rm ai-gateway-ci-data || true

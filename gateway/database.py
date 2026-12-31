@@ -232,14 +232,20 @@ def _pg_migrations() -> None:
                 )
         except Exception:  # noqa: BLE001
             continue
-    # 外部 MCP 前缀+工具名可能超过 64 字符；PostgreSQL 需扩宽工具名列
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text("ALTER TABLE tool_registry ALTER COLUMN name TYPE VARCHAR(128)")
-            )
-    except Exception as exc:  # noqa: BLE001
-        logger.error("[pg-migration] tool_registry.name 扩宽失败：%s", exc)
+    # 外部 MCP 前缀+工具名可能超过 64 字符；PostgreSQL 需扩宽工具名列及其审计/复核引用列
+    widen_tool_names = [
+        ("tool_registry", "name"),
+        ("approval_tickets", "tool_name"),
+        ("audit_logs", "tool_name"),
+    ]
+    for table, col in widen_tool_names:
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(f"ALTER TABLE {table} ALTER COLUMN {col} TYPE VARCHAR(128)")
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[pg-migration] %s.%s 扩宽失败：%s", table, col, exc)
     try:
         with engine.begin() as conn:
             conn.execute(

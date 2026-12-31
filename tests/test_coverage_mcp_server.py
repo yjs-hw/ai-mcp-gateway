@@ -158,7 +158,7 @@ def test_initialize_ping_and_notifications_need_no_authentication(db):
     result = init["result"]
     assert init["id"] == 1
     assert result["protocolVersion"] == "2024-11-05"
-    assert result["serverInfo"] == {"name": "ai-gateway", "version": "0.3.0-alpha"}
+    assert result["serverInfo"] == {"name": "ai-gateway", "version": "0.3.1-alpha"}
     assert result["capabilities"] == {
         "tools": {"listChanged": False},
         "resources": {"listChanged": False},

@@ -26,7 +26,7 @@ STATELESS_PROTOCOL_VERSION = "2026-07-28"
 SUPPORTED_PROTOCOL_VERSIONS = {
     "2024-11-05", "2025-03-26", "2025-06-18", STATELESS_PROTOCOL_VERSION,
 }
-SERVER_INFO = {"name": "ai-gateway", "version": "0.3.0-alpha"}
+SERVER_INFO = {"name": "ai-gateway", "version": "0.3.1-alpha"}
 SERVER_INSTRUCTIONS = (
     "AI Gateway MCP endpoint. All tools are governed by tenant auth, "
     "tool-level policy, budget, audit hash-chain and human confirmation. "

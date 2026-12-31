@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # 网关作为 MCP 客户端时声明支持的协议版本（与服务端协商一致）
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
-CLIENT_INFO = {"name": "ai-gateway", "version": "0.3.0-alpha"}
+CLIENT_INFO = {"name": "ai-gateway", "version": "0.3.1-alpha"}
 
 # stdio 单行响应上限：官方工具描述/schema 可能较大，但必须有界（防内存耗尽）
 _STDIO_STREAM_LIMIT = 8 * 1024 * 1024

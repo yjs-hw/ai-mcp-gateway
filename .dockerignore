@@ -27,8 +27,13 @@ _work/
 .env
 .env.*
 admin_key.txt
+admin_auditor_key.txt
 master_key.txt
 master_key_history.txt
+model_key*.txt
+github_token*.txt
+github_deploy_key*
+github_known_hosts*
 license.dat
 *.pem
 *.key

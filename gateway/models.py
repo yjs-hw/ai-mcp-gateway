@@ -201,7 +201,8 @@ class AuditLog(Base):
     error_message: Mapped[str] = mapped_column(Text, nullable=True)
 
     # 工具调用相关（工具调用审计）
-    tool_name: Mapped[str] = mapped_column(String(64), nullable=True)
+    # 与 tool_registry.name 对齐：外部 MCP 工具名可达 128 字符，旧库 64 会导致 PostgreSQL 审计写入失败
+    tool_name: Mapped[str] = mapped_column(String(128), nullable=True)
     tool_action: Mapped[str] = mapped_column(String(32), nullable=True)
     decision: Mapped[str] = mapped_column(String(16), nullable=True)  # allow/deny/human_confirm
 
@@ -378,7 +379,8 @@ class ApprovalTicket(Base):
     __tablename__ = "approval_tickets"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
-    tool_name: Mapped[str] = mapped_column(String(64), index=True)
+    # 与 tool_registry.name 对齐：避免长外部 MCP 工具名在 PostgreSQL 上无法创建复核工单
+    tool_name: Mapped[str] = mapped_column(String(128), index=True)
     action: Mapped[str] = mapped_column(String(32), default="")
     # 工单归属租户：确认时必须与当前调用租户一致，防止跨租户借用复核工单
     tenant_id: Mapped[str] = mapped_column(String(32), default="", index=True)
