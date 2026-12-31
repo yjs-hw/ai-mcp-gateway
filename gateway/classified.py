@@ -93,8 +93,12 @@ def set_default_level(db: Session, level: str) -> str:
     return value
 
 
-def declared_level(request, payload: dict) -> str:
-    """取本次请求的数据密级：请求头优先，其次载荷字段，最后取默认值。"""
+def declared_level(request, payload: dict, db: Session | None = None) -> str:
+    """取本次请求的数据密级：请求头优先，其次载荷字段，最后取管理员配置的默认值。
+
+    未传 db 时退回类常量默认值（兼容旧调用/单测）；主链路应传 db，使后台
+    `set_default_level` 的配置真正生效。
+    """
     raw = None
     try:
         raw = request.headers.get("X-Data-Class")
@@ -102,7 +106,8 @@ def declared_level(request, payload: dict) -> str:
         raw = None
     if not raw and isinstance(payload, dict):
         raw = payload.get("data_level")
-    return cls.normalize(raw, cls.DEFAULT_LEVEL)
+    default = default_level(db) if db is not None else cls.DEFAULT_LEVEL
+    return cls.normalize(raw, default)
 
 
 def strip_payload_level(payload: dict) -> None:
@@ -148,10 +153,22 @@ def check_tool(tool: ToolRegistry, level: str) -> tuple[bool, str]:
     )
 
 
-def resolve_agent(db: Session, headers, payload: dict) -> AgentRegistry | None:
-    """识别调用方智能体（可选）：X-Agent-Id（或载荷 agent_id）+ 可选 X-Agent-Key。"""
-    from gateway.security.crypto import decrypt_token
+def resolve_agent(
+    db: Session,
+    headers,
+    payload: dict,
+    *,
+    authenticated_agent: AgentRegistry | None = None,
+    tenant_id: str | None = None,
+) -> AgentRegistry | None:
+    """解析用于涉密准入的智能体身份；**不信任客户端自报的 X-Agent-Id**。
 
+    - 已由认证层确认的 Agent（Bearer agc-...）：直接复用，并与可能的自报 id 比对；
+    - 未认证但携带 X-Agent-Id / X-Agent-Key：必须提供 X-Agent-Key，且凭证必须能
+      认证出同一 agent_id，否则拒绝；
+    - 只带 X-Agent-Key：按凭证反查并验证；
+    - 只带 X-Agent-Id 不带 Key：拒绝（旧实现会据此提升 clearance，属身份冒用）。
+    """
     agent_id = None
     try:
         agent_id = headers.get("X-Agent-Id") if headers is not None else None
@@ -159,31 +176,32 @@ def resolve_agent(db: Session, headers, payload: dict) -> AgentRegistry | None:
         agent_id = None
     if not agent_id and isinstance(payload, dict):
         agent_id = payload.get("agent_id")
-    if not agent_id:
-        # 只带 X-Agent-Key 时，用凭证反查智能体（涉密准入也认这种身份）
-        try:
-            agent_key = headers.get("X-Agent-Key") if headers is not None else None
-        except Exception:  # noqa: BLE001
-            agent_key = None
-        if agent_key:
-            from gateway.security.auth import authenticate_agent
-
-            _tenant, _agent = authenticate_agent(db, agent_key)
-            if _agent is not None:
-                return _agent
-        return None
-    agent = db.query(AgentRegistry).filter(AgentRegistry.agent_id == str(agent_id)).first()
-    if agent is None:
-        raise GatewayError(f"智能体未注册：{agent_id}", 401, "unknown_agent")
-    key = None
     try:
-        key = headers.get("X-Agent-Key") if headers is not None else None
+        agent_key = headers.get("X-Agent-Key") if headers is not None else None
     except Exception:  # noqa: BLE001
-        key = None
-    if key:
-        stored = decrypt_token(agent.auth_credential or "")
-        if stored != key:
-            raise GatewayError("智能体凭证无效", 401, "bad_agent_key")
+        agent_key = None
+
+    if authenticated_agent is not None:
+        if agent_id and str(agent_id) != str(authenticated_agent.agent_id):
+            raise GatewayError("智能体标识与已认证凭证不匹配", 403, "agent_identity_mismatch")
+        if tenant_id and str(authenticated_agent.tenant_id or "") != str(tenant_id):
+            raise GatewayError("智能体不属于当前租户", 403, "agent_tenant_mismatch")
+        return authenticated_agent
+
+    if not agent_id and not agent_key:
+        return None
+    if not agent_key:
+        raise GatewayError("声明智能体身份时必须提供 X-Agent-Key 凭证", 401, "agent_key_required")
+
+    from gateway.security.auth import authenticate_agent
+
+    _tenant, agent = authenticate_agent(db, str(agent_key))
+    if agent is None:
+        raise GatewayError("智能体凭证无效或所属租户/智能体已停用", 401, "bad_agent_key")
+    if agent_id and str(agent_id) != str(agent.agent_id):
+        raise GatewayError("智能体标识与凭证不匹配", 403, "agent_identity_mismatch")
+    if tenant_id and str(agent.tenant_id or "") != str(tenant_id):
+        raise GatewayError("智能体不属于当前租户", 403, "agent_tenant_mismatch")
     return agent
 
 

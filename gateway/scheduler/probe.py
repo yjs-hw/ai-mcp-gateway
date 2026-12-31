@@ -20,7 +20,7 @@ from gateway.config import settings
 from gateway.governance import circuit_breaker
 from gateway.governance.adaptive_timeout import record_latency
 from gateway.models import ModelChannel
-from gateway.monitor import metrics
+from gateway.monitor import probe_metrics
 from gateway.scheduler.health import update_observations
 
 logger = logging.getLogger(__name__)
@@ -60,11 +60,11 @@ async def probe_channel(db: Session, channel: ModelChannel) -> dict:
     if ok:
         circuit_breaker.record_success(channel.id)
         update_observations(channel, True, latency)
-        metrics.record(channel.provider, True, latency)
+        probe_metrics.record(channel.provider, True, latency)
     else:
         circuit_breaker.record_failure(channel.id)
         update_observations(channel, False, latency)
-        metrics.record(channel.provider, False, latency)
+        probe_metrics.record(channel.provider, False, latency)
     record_latency(channel.id, latency)
     channel.last_probe_at = datetime.utcnow()
     channel.last_probe_ok = bool(ok)

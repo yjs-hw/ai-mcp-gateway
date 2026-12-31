@@ -1,8 +1,12 @@
 """数据库引擎与会话管理（SQLAlchemy 2.0 同步接口）。"""
+import logging
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from gateway.config import settings
+
+logger = logging.getLogger(__name__)
 
 is_sqlite = settings.database_url.startswith("sqlite")
 connect_args = (
@@ -110,6 +114,10 @@ def _lightweight_migrations() -> None:
             ("tool_registry", "is_demo", "BOOLEAN DEFAULT 0"),
             ("model_channels", "is_demo", "BOOLEAN DEFAULT 0"),
             ("tool_policies", "require_confirmation", "BOOLEAN DEFAULT 0"),
+            ("tool_registry", "default_action", "VARCHAR(32) DEFAULT ''"),
+            ("tool_registry", "remote_name", "VARCHAR(128)"),
+            ("approval_tickets", "used_at", "DATETIME"),
+            ("approval_tickets", "tenant_id", "VARCHAR(32) DEFAULT ''"),
             # v1.6：外部 MCP Server 支持 stdio 传输（旧数据默认仍为 http）
             ("mcp_servers", "transport", "VARCHAR(16) DEFAULT 'http'"),
             ("mcp_servers", "command", "VARCHAR(512) DEFAULT ''"),
@@ -148,6 +156,17 @@ def _pg_migrations() -> None:
     from sqlalchemy import text
 
     wanted = [
+        ("audit_logs", "ttft_ms", "FLOAT"),
+        ("audit_logs", "decision_event", "TEXT"),
+        ("audit_logs", "chain_hash", "TEXT"),
+        ("audit_logs", "task_id", "VARCHAR(64)"),
+        ("audit_logs", "parent_task_id", "VARCHAR(64)"),
+        ("audit_logs", "result_type", "VARCHAR(16)"),
+        ("audit_logs", "operator", "VARCHAR(64) DEFAULT ''"),
+        ("tool_registry", "def_hash", "VARCHAR(64)"),
+        ("tool_registry", "returns_task_handle", "BOOLEAN DEFAULT FALSE"),
+        ("tool_registry", "max_level", "VARCHAR(16) DEFAULT 'public'"),
+        ("model_channels", "max_level", "VARCHAR(16) DEFAULT 'public'"),
         ("model_channels", "aliases", "VARCHAR(255) DEFAULT ''"),
         ("model_channels", "cache_hit_rate", "FLOAT DEFAULT 0"),
         ("model_channels", "last_probe_at", "TIMESTAMP"),
@@ -157,9 +176,19 @@ def _pg_migrations() -> None:
         ("apps", "app_key_hash", "VARCHAR(64) DEFAULT ''"),
         ("admin_users", "admin_key_hash", "VARCHAR(64) DEFAULT ''"),
         ("agent_registry", "auth_hash", "VARCHAR(64) DEFAULT ''"),
+        ("agent_registry", "clearance", "VARCHAR(16) DEFAULT 'internal'"),
+        ("admin_users", "password_hash", "VARCHAR(255) DEFAULT ''"),
+        ("admin_users", "last_login_at", "TIMESTAMP"),
+        ("admin_users", "totp_secret", "VARCHAR(64) DEFAULT ''"),
+        ("admin_users", "totp_enabled", "BOOLEAN DEFAULT FALSE"),
+        ("admin_users", "tenant_id", "VARCHAR(32)"),
         ("tool_registry", "is_demo", "BOOLEAN DEFAULT FALSE"),
         ("model_channels", "is_demo", "BOOLEAN DEFAULT FALSE"),
         ("tool_policies", "require_confirmation", "BOOLEAN DEFAULT FALSE"),
+        ("tool_registry", "default_action", "VARCHAR(32) DEFAULT ''"),
+        ("tool_registry", "remote_name", "VARCHAR(128)"),
+        ("approval_tickets", "used_at", "TIMESTAMP"),
+        ("approval_tickets", "tenant_id", "VARCHAR(32) DEFAULT ''"),
         ("mcp_servers", "transport", "VARCHAR(16) DEFAULT 'http'"),
         ("mcp_servers", "command", "VARCHAR(512) DEFAULT ''"),
         ("mcp_servers", "args_json", "TEXT DEFAULT '[]'"),
@@ -174,7 +203,8 @@ def _pg_migrations() -> None:
                         f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}"
                     )
                 )
-        except Exception:  # noqa: BLE001 - 无权限/不支持时保持可启动
+        except Exception as exc:  # noqa: BLE001 - 记录失败原因，避免静默缺列
+            logger.error("[pg-migration] %s.%s 补列失败：%s", table, col, exc)
             continue
     # v2 密文比旧明文长：扩宽敏感字段列（PostgreSQL 旧库）
     widen = [
@@ -202,6 +232,14 @@ def _pg_migrations() -> None:
                 )
         except Exception:  # noqa: BLE001
             continue
+    # 外部 MCP 前缀+工具名可能超过 64 字符；PostgreSQL 需扩宽工具名列
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE tool_registry ALTER COLUMN name TYPE VARCHAR(128)")
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[pg-migration] tool_registry.name 扩宽失败：%s", exc)
     try:
         with engine.begin() as conn:
             conn.execute(

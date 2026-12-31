@@ -115,6 +115,7 @@ def client():
                    require_confirmation=True),
         ToolPolicy(tool_id=demo.id, allowed_actions="query", rate_limit=60),
     ])
+    tenant_id = tenant.id
     db.commit()
     db.close()
 
@@ -127,6 +128,7 @@ def client():
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as c:
+        c.tenant_id = tenant_id
         yield c
     app.dependency_overrides.clear()
     server.should_exit = True
@@ -226,7 +228,10 @@ def test_write_approval_preview_is_real_diff(tmp_path, monkeypatch):
 
 def test_write_tool_confirmation_returns_real_diff_and_executes(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "personal_workspace_dir", str(tmp_path / "ws"))
-    asyncio.run(execute_tool("write_text_file", {"path": "note.txt", "content": "old line\n"}))
+    tid = str(client.tenant_id)
+    asyncio.run(execute_tool(
+        "write_text_file", {"path": "note.txt", "content": "old line\n"}, tenant_id=tid
+    ))
     r = client.post("/v1/tools/call", headers=H, json={
         "tool": "write_text_file", "action": "write",
         "params": {"path": "note.txt", "content": "new line\n"},
@@ -243,4 +248,4 @@ def test_write_tool_confirmation_returns_real_diff_and_executes(client, tmp_path
         "confirm_token": token,
     })
     assert r2.status_code == 200, r2.text
-    assert (tmp_path / "ws" / "note.txt").read_text(encoding="utf-8") == "new line\n"
+    assert (tmp_path / "ws" / "tenants" / tid / "note.txt").read_text(encoding="utf-8") == "new line\n"

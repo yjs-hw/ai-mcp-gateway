@@ -49,6 +49,13 @@ class RateLimiter:
 
     def _bucket(self, key: str, per_minute: int) -> TokenBucket:
         with self._lock:
+            # 限制空闲桶数量，防止用随机 user/session 标识把内存撑爆
+            if len(self._buckets) > 4096:
+                cutoff = time.monotonic() - 300.0
+                for old_key in [
+                    k for k, b in self._buckets.items() if b.updated < cutoff
+                ]:
+                    self._buckets.pop(old_key, None)
             bucket = self._buckets.get(key)
             if bucket is None:
                 bucket = TokenBucket(
@@ -75,7 +82,8 @@ class RateLimiter:
                 return False, "触发应用级限流"
         # 3. 接口级
         iface_limit = self.INTERFACE_LIMITS.get(interface, 120)
-        if not self._bucket(f"iface:{interface}", iface_limit).allow():
+        # 接口桶按租户隔离，避免一个租户打满 chat 桶导致所有租户 429
+        if not self._bucket(f"iface:{tenant.id}:{interface}", iface_limit).allow():
             return False, "触发接口级限流"
         # 4. 用户级
         if not self._bucket(f"user:{tenant.id}:{user_id}", self.USER_LEVEL_DEFAULT).allow():

@@ -37,7 +37,7 @@ def ctx(tmp_path):
 
 
 def _setup(client):
-    client.post("/admin/tenants", headers=MASTER, json={"name": "t-agent"})
+    tenant = client.post("/admin/tenants", headers=MASTER, json={"name": "t-agent"}).json()
     tool = client.post("/admin/tools", headers=MASTER, json={"name": "echo"}).json()
     client.put(f"/admin/tools/{tool['id']}/policy", headers=MASTER, json={
         "allowed_actions": "query", "amount_threshold": 0, "rate_limit": 60,
@@ -45,6 +45,7 @@ def _setup(client):
     })
     agent = client.post("/admin/agents", headers=MASTER, json={
         "name": "凭证测试Agent", "capabilities": ["tools"], "budget_limit": 5.0,
+        "tenant_id": tenant["id"],
     }).json()
     return agent
 

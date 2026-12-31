@@ -28,6 +28,7 @@ from gateway import observability
 from gateway.adapters import BaseAdapter, get_adapter
 from gateway.adapters.base import AdapterError
 from gateway.config import settings
+from gateway.db_offload import run_db
 from gateway.errors import GatewayError
 from gateway.governance import (
     circuit_breaker,
@@ -53,7 +54,13 @@ from gateway.governance.fingerprint import (
     compute_fingerprint,
 )
 from gateway.governance.semantic_cache import is_semantic_cacheable, semantic_cache
-from gateway.mcp import authorize, confirm_and_execute, execute_tool, get_registry
+from gateway.mcp import (
+    authorize,
+    confirm_and_execute,
+    execute_tool,
+    get_registry,
+    peek_confirm_token,
+)
 from gateway.mcp.registry import tool_registry
 from gateway.monitor import calc_cost, metrics
 from gateway.models import ModelChannel
@@ -103,6 +110,17 @@ _PROTOCOL_INTERFACES = {"messages", "responses"}
 def _inner_interface(interface: str) -> str:
     """协议端点在权限、限流、通道能力上复用 chat 维度。"""
     return "chat" if interface in _PROTOCOL_INTERFACES else interface
+
+
+def _channel_routable(channel) -> bool:
+    """演示通道与占位 Key 通道不得进入真实模型路由。"""
+    if bool(getattr(channel, "is_demo", False)):
+        return False
+    try:
+        key = str(decrypt_token(getattr(channel, "api_key", "") or "") or "")
+    except Exception:  # noqa: BLE001 - 密钥损坏的通道视为不可路由
+        return False
+    return "REPLACE_WITH_REAL_KEY" not in key.upper()
 
 
 def _requested_max_cost(payload: dict, headers) -> Optional[float]:
@@ -428,7 +446,13 @@ async def _prepare(
         )
 
     # 4. 四级限流（Redis 可用时启用分布式全局限流）
-    user_id = str(payload.get("user", "default"))
+    # 用户级桶使用认证身份（App/Agent/租户），不信任客户端可轮换的 payload.user
+    if app is not None:
+        user_id = f"app:{app.id}"
+    elif _agent_ctx is not None:
+        user_id = f"agent:{_agent_ctx.agent_id}"
+    else:
+        user_id = f"tenant:{tenant.id}"
     allowed, reason = rate_limiter.check(tenant, app, inner_interface, user_id)
     if not allowed:
         raise GatewayError(reason, 429, "rate_limited")
@@ -532,7 +556,7 @@ async def _prepare(
     # 6.2 Agent 会话级预算检查（成本硬兜底）
     session_id = extract_session_id(payload, headers)
     if session_id:
-        ok, used = await check_budget(session_id)
+        ok, used = await check_budget(session_id, tenant.id)
         if not ok:
             raise GatewayError(
                 f"会话预算已超限（{used:.4f}元 ≥ {settings.session_budget_limit}元）",
@@ -590,6 +614,7 @@ async def _record_stream_usage(
     这里不依赖请求会话是否仍打开：直接复用同一 engine 新建短会话。
     """
     from sqlalchemy.orm import sessionmaker
+    from sqlalchemy import update as _sa_update
 
     from gateway.models import AgentRegistry, Tenant
 
@@ -605,7 +630,12 @@ async def _record_stream_usage(
     try:
         tenant = session.get(Tenant, prepared.tenant.id)
         if tenant is not None:
-            tenant.quota_used = int(tenant.quota_used or 0) + tokens_in + tokens_out
+            # 原子增量更新，避免多协程/多副本读改写丢失配额计数
+            session.execute(
+                _sa_update(Tenant)
+                .where(Tenant.id == prepared.tenant.id)
+                .values(quota_used=Tenant.quota_used + tokens_in + tokens_out)
+            )
         if getattr(prepared, "agent", None) is not None:
             agent = session.get(AgentRegistry, prepared.agent.id)
             if agent is not None:
@@ -639,7 +669,7 @@ async def _record_stream_usage(
         session.close()
 
     if prepared.session_id:
-        await charge_budget(prepared.session_id, cost)
+        await charge_budget(prepared.session_id, cost, prepared.tenant.id)
     if settings.otel_genai_enabled:
         observability.record_chat_span(
             provider=channel.provider,
@@ -674,7 +704,20 @@ async def _record_usage(
     ttft_ms: Optional[float] = None,
     protocol: str = "",
 ) -> None:
-    prepared.tenant.quota_used += tokens_in + tokens_out
+    from sqlalchemy import update as _sa_update
+
+    from gateway.models import Tenant
+
+    delta = int(tokens_in or 0) + int(tokens_out or 0)
+    if delta:
+        stmt = (
+            _sa_update(Tenant)
+            .where(Tenant.id == prepared.tenant.id)
+            .values(quota_used=Tenant.quota_used + delta)
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(stmt)
+        prepared.tenant.quota_used = int(prepared.tenant.quota_used or 0) + delta
     if getattr(prepared, "agent", None) is not None:
         prepared.agent.budget_used = round((prepared.agent.budget_used or 0) + cost, 6)
         prepared.agent.today_calls = (prepared.agent.today_calls or 0) + 1
@@ -703,7 +746,7 @@ async def _record_usage(
         **(extra or {}),
     )
     if prepared.session_id:
-        await charge_budget(prepared.session_id, cost)
+        await charge_budget(prepared.session_id, cost, prepared.tenant.id)
 
     # 可观测性：响应头 + OTel GenAI span
     remaining = max(0, int(prepared.tenant.quota_limit or 0) - int(prepared.tenant.quota_used or 0))
@@ -844,11 +887,14 @@ async def handle(
     from gateway import classified as _cls
 
     classified_on = _cls.is_enabled(db)
-    data_level = _cls.declared_level(request, payload) if classified_on else None
+    data_level = _cls.declared_level(request, payload, db) if classified_on else None
     if classified_on:
         _cls.strip_payload_level(payload)
-        # 智能体授权密级（可选识别：X-Agent-Id / 载荷 agent_id）
-        _agent = _cls.resolve_agent(db, request.headers, payload)
+        # 智能体授权密级：复用认证层结果；自报 X-Agent-Id 必须附带匹配凭证。
+        _agent = _cls.resolve_agent(
+            db, request.headers, payload,
+            authenticated_agent=prepared.agent, tenant_id=tenant.id,
+        )
         if _agent is not None:
             _ok_agent, _why_agent = _cls.check_agent(_agent, data_level)
             if not _ok_agent:
@@ -930,9 +976,11 @@ async def handle(
         .filter(
             ModelChannel.enabled.is_(True),
             ModelChannel.capabilities.contains(interface),
+            ModelChannel.is_demo.is_(False),
         )
         .all()
     )
+    channels = [c for c in channels if _channel_routable(c)]
     channels, model_fallback = _channels_for_model(channels, requested_model)
     if model_fallback:
         observability.set_request_meta(request, fallback="true")
@@ -1183,6 +1231,97 @@ def _release_stream_tx(db: Session) -> None:
         db.rollback()
 
 
+class _StreamOutputMasker:
+    """流式输出策略：占位符还原 + PII/密钥二次脱敏，保留 64 字符尾部防止模式跨 chunk 截断。"""
+
+    def __init__(self, mask_map: dict, enabled: bool) -> None:
+        self.enabled = bool(enabled)
+        self.mask_map = mask_map or {}
+        self.carry = ""
+        self.tail = 64
+
+    def _mask(self, text: str) -> str:
+        from gateway.security.output_policy import mask_sensitive, restore_placeholders
+
+        return mask_sensitive(restore_placeholders(text, self.mask_map))
+
+    def feed(self, text: str) -> str:
+        if not self.enabled or not text:
+            return text
+        pending = self.carry + text
+        if len(pending) <= self.tail:
+            self.carry = pending
+            return ""
+        cut = len(pending) - self.tail
+        out = self._mask(pending[:cut])
+        self.carry = pending[cut:]
+        return out
+
+    def flush(self) -> str:
+        if not self.enabled:
+            return ""
+        out = self._mask(self.carry)
+        self.carry = ""
+        return out
+
+
+async def _replay_stream_events(protocol: str, hit_data: dict, origin: dict):
+    """把非流式幂等缓存结果翻译成协议合法的 SSE 事件流（不再只发一个裸 data 帧）。"""
+    data = hit_data if isinstance(hit_data, dict) else {}
+    text = ""
+    if protocol == "messages":
+        blocks = data.get("content") or []
+        if isinstance(blocks, list):
+            text = "".join(
+                str(b.get("text") or "") for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
+    else:
+        text = str(data.get("output_text") or "")
+        if not text:
+            for item in data.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                for part in item.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                        text += str(part.get("text") or "")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    in_tok = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+    out_tok = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+    chunk = {
+        "id": data.get("id") or "chatcmpl-replay",
+        "object": "chat.completion.chunk",
+        "model": data.get("model") or "",
+        "choices": [{
+            "index": 0,
+            "delta": {"role": "assistant", "content": text},
+            "finish_reason": "stop" if text else None,
+        }],
+        "usage": {"prompt_tokens": in_tok, "completion_tokens": out_tok},
+    }
+    if protocol == "messages":
+        from gateway.protocols import MessagesStreamTranslator
+
+        translator = MessagesStreamTranslator(origin, input_tokens=in_tok)
+    else:
+        from gateway.protocols import ResponsesStreamTranslator
+
+        translator = ResponsesStreamTranslator(origin, input_tokens=in_tok)
+    for ev in translator.start():
+        yield ev
+    for ev in translator.feed(chunk):
+        yield ev
+    if not text:
+        # 空内容时补充一个空文本块，保证事件序列完整
+        for ev in translator.feed({
+            "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}],
+            "usage": chunk["usage"],
+        }):
+            yield ev
+    for ev in translator.finish():
+        yield ev
+
+
 async def handle_stream(
     request: Request,
     db: Session,
@@ -1208,12 +1347,18 @@ async def handle_stream(
         # 异常变量在 except 结束时被清除；先取出 payload，供稍后执行的生成器使用。
         hit_data = hit.data
 
+        origin_for_replay = dict(payload or {})
+
         async def _cached() -> AsyncIterator[str]:
-            if protocol:
-                yield sse_data(hit_data)
-            else:
-                yield sse_data(hit_data)
-                yield "data: [DONE]\n\n"
+            if protocol in ("messages", "responses"):
+                try:
+                    async for ev in _replay_stream_events(protocol, hit_data, origin_for_replay):
+                        yield ev
+                    return
+                except Exception:  # noqa: BLE001 - 回退到单帧，至少不中断响应
+                    pass
+            yield sse_data(hit_data)
+            yield "data: [DONE]\n\n"
 
         return StreamResult(_cached(), {})
 
@@ -1238,15 +1383,67 @@ async def handle_stream(
             )
 
     chat_payload = payload
+
+    # 6.9 涉密控制（流式与非流式共用同一门禁，避免 stream:true 绕过）
+    from gateway import classified as _cls_stream
+
+    classified_on = _cls_stream.is_enabled(db)
+    if classified_on:
+        data_level = _cls_stream.declared_level(request, chat_payload, db)
+        _cls_stream.strip_payload_level(chat_payload)
+        _agent_stream = _cls_stream.resolve_agent(
+            db, request.headers, chat_payload,
+            authenticated_agent=prepared.agent, tenant_id=prepared.tenant.id,
+        )
+        if _agent_stream is not None:
+            _ok_agent_stream, _why_agent_stream = _cls_stream.check_agent(
+                _agent_stream, data_level
+            )
+            if not _ok_agent_stream:
+                record_audit(
+                    db, request_id=prepared.request_id, tenant_id=prepared.tenant.id,
+                    app_id=prepared.app.id if prepared.app else None,
+                    path=request.url.path, method=request.method,
+                    client_ip=request.client.host if request.client else None,
+                    status_code=403, decision="deny",
+                    error_message=f"agent_clearance_denied: {_why_agent_stream}",
+                )
+                raise GatewayError(
+                    f"涉密管控拒绝：{_why_agent_stream}", 403, "agent_clearance_denied"
+                )
+            chat_payload.pop("agent_id", None)
+
     requested_model = chat_payload.get("model")
     channels = (
         db.query(ModelChannel)
         .filter(
             ModelChannel.enabled.is_(True),
             ModelChannel.capabilities.contains("chat"),
+            ModelChannel.is_demo.is_(False),
         )
         .all()
     )
+    channels = [c for c in channels if _channel_routable(c)]
+    if classified_on:
+        channels, blocked = _cls_stream.filter_channels(
+            channels, data_level, settings.classified_block_external
+        )
+        if not channels:
+            why = "；".join(f"{b['channel']}：{b['reason']}" for b in blocked[:4]) or "无满足密级的通道"
+            record_audit(
+                db, request_id=prepared.request_id, tenant_id=prepared.tenant.id,
+                app_id=prepared.app.id if prepared.app else None,
+                path=request.url.path, method=request.method,
+                client_ip=request.client.host if request.client else None,
+                status_code=403, decision="deny",
+                error_message=f"classified_denied: level={data_level}; {why}",
+            )
+            raise GatewayError(
+                f"涉密管控拒绝：本次数据密级为{_cls_stream.label(data_level)}，"
+                f"没有可用通道（{why}）",
+                403,
+                "classification_denied",
+            )
     channels, model_fallback = _channels_for_model(channels, requested_model)
     if model_fallback:
         observability.set_request_meta(request, fallback="true")
@@ -1299,6 +1496,9 @@ async def handle_stream(
         usage_out: Optional[int] = None
         text_parts: list[str] = []
         tool_parts: dict[int, dict] = {}
+        out_masker = _StreamOutputMasker(
+            prepared.mask_map, settings.security_output_policy_enabled
+        )
         channel = None
         opened = None
 
@@ -1423,7 +1623,13 @@ async def handle_stream(
                         delta = choice.get("delta") or {}
                         content = delta.get("content")
                         if isinstance(content, str) and content:
-                            text_parts.append(content)
+                            if out_masker.enabled:
+                                masked_chunk = out_masker.feed(content)
+                                delta["content"] = masked_chunk
+                                if masked_chunk:
+                                    text_parts.append(masked_chunk)
+                            else:
+                                text_parts.append(content)
                         for tool_call in delta.get("tool_calls") or []:
                             idx = int(tool_call.get("index", 0) or 0)
                             state = tool_parts.setdefault(
@@ -1435,7 +1641,18 @@ async def handle_stream(
                             if fn.get("name"):
                                 state["name"] = str(fn["name"])
                             if fn.get("arguments"):
-                                state["arguments"] += str(fn["arguments"])
+                                raw_args = str(fn["arguments"])
+                                if out_masker.enabled:
+                                    from gateway.security.output_policy import (
+                                        mask_sensitive,
+                                        restore_placeholders,
+                                    )
+
+                                    raw_args = mask_sensitive(
+                                        restore_placeholders(raw_args, prepared.mask_map)
+                                    )
+                                    fn["arguments"] = raw_args
+                                state["arguments"] += raw_args
                     if translator is not None:
                         for out_event in translator.feed(chunk):
                             yield out_event
@@ -1452,11 +1669,44 @@ async def handle_stream(
                         int(item.get("status_code", 502)),
                     )
 
+            if out_masker.enabled:
+                tail = out_masker.flush()
+                if tail:
+                    text_parts.append(tail)
+                    tail_chunk = {
+                        "id": "chatcmpl-stream-tail",
+                        "object": "chat.completion.chunk",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {"content": tail},
+                            "finish_reason": None,
+                        }],
+                    }
+                    if translator is not None:
+                        for out_event in translator.feed(tail_chunk):
+                            yield out_event
+                    else:
+                        yield sse_data(tail_chunk)
+
             if translator is not None:
                 for out_event in translator.finish():
                     yield out_event
             else:
                 yield "data: [DONE]\n\n"
+
+            # 输出侧间接注入扫描：记录到决策链（不阻断已发送的流）
+            if settings.security_output_policy_enabled and prepared.chain is not None:
+                try:
+                    from gateway.security.output_policy import scan_output_injection
+                    from gateway.security.policy_engine import DecisionEvent
+
+                    _out_hits = scan_output_injection("".join(text_parts))
+                    if _out_hits:
+                        await prepared.chain.append(DecisionEvent(
+                            stage="output", final_action="flag", decisions=_out_hits,
+                        ))
+                except Exception:  # noqa: BLE001
+                    logger.debug("stream output injection scan failed", exc_info=True)
 
             if ttft_ms is None:
                 ttft_ms = (time.perf_counter() - start) * 1000
@@ -1559,7 +1809,7 @@ async def handle_tool(
     client_ip = request.client.host if request.client else None
 
     # 1. 身份认证
-    tenant, app, _agent_ctx = _authenticate_request(db, headers)
+    tenant, app, _agent_ctx = await run_db(db, _authenticate_request, db, headers)
     if _agent_ctx is not None and _agent_ctx.budget_limit and _agent_ctx.budget_used >= _agent_ctx.budget_limit:
         raise GatewayError("智能体预算已耗尽，请联系管理员", 429, "agent_budget_exceeded")
 
@@ -1580,12 +1830,19 @@ async def handle_tool(
         )
 
     # 4. 限流（tools 接口级）
-    user_id = str(payload.get("user", "default"))
+    if app is not None:
+        user_id = f"app:{app.id}"
+    elif _agent_ctx is not None:
+        user_id = f"agent:{_agent_ctx.agent_id}"
+    else:
+        user_id = f"tenant:{tenant.id}"
     allowed, reason = rate_limiter.check(tenant, app, "tools", user_id)
     if not allowed:
         raise GatewayError(reason, 429, "rate_limited")
 
-    # 5. 提示词注入检测（针对工具名、动作与参数文本）
+    # 5. 提示词注入检测（规则库 + 语义分类器；针对工具名、动作与参数文本）
+    semantic_flagged = False
+    semantic_reason = ""
     if settings.prompt_inject_enabled:
         probe = [
             str(payload.get("tool", "")),
@@ -1597,6 +1854,20 @@ async def handle_tool(
             raise GatewayError(
                 f"检测到提示词注入：{'、'.join(hits)}", 400, "prompt_injection_detected"
             )
+        if settings.semantic_inject_enabled:
+            from gateway.governance import semantic_inject as _semantic_inject
+
+            _verdict = _semantic_inject.classify("\n".join(probe))
+            if _verdict.is_suspicious:
+                semantic_flagged = True
+                semantic_reason = _verdict.reason
+                if _verdict.should_block and (
+                    settings.policy_injection_strict or settings.prompt_inject_policy == "block"
+                ):
+                    raise GatewayError(
+                        f"检测到语义级提示词注入：{_verdict.reason}",
+                        400, "prompt_injection_detected",
+                    )
 
     # 6. 工具注册校验（MCP 无状态路由：优先 Mcp-Method/Mcp-Name 头，回退 body.tool）
     from gateway.mcp.stateless import extract_stateless_context
@@ -1607,9 +1878,9 @@ async def handle_tool(
     task_id = extract_task_id(payload, dict(headers), _sctx)
     if not tool_name:
         raise GatewayError("缺少工具名称", 400, "tool_required")
-    tool = get_registry(db).get(db, tool_name)
+    tool = await run_db(db, get_registry(db).get, db, tool_name)
     if tool is None:
-        record_audit(
+        await run_db(db, record_audit, 
             db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
             path=path, method=request.method, client_ip=client_ip, status_code=404,
             tool_name=tool_name, tool_action=action, decision="deny",
@@ -1618,11 +1889,60 @@ async def handle_tool(
         )
         raise GatewayError("工具未注册：请到工具页注册，或让 AI 助手帮你创建", 404, "tool_not_registered")
 
+    # 6.005 演示/占位工具默认禁止真实执行（仅显式 ALLOW_DEMO_MODE=true 时放行）
+    if bool(getattr(tool, "is_demo", False)) and not bool(
+        getattr(settings, "allow_demo_mode", False)
+    ):
+        await run_db(db, record_audit,
+            db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+            path=path, method=request.method, client_ip=client_ip, status_code=403,
+            tool_name=tool_name, tool_action=action, decision="deny",
+            error_message="demo_tool_disabled",
+        )
+        raise GatewayError("演示/占位工具已禁用，请接入真实工具", 403, "tool_demo_disabled")
+
+    # 6.01 应用层句柄：续调用必须属于当前租户且工具一致
+    incoming_handle_id = str(
+        headers.get("Mcp-Handle-Id") or headers.get("X-Mcp-Handle-Id")
+        or payload.get("handle_id") or ""
+    ).strip()
+    handle_entry = None
+    if incoming_handle_id:
+        from gateway.mcp import handles as _handle_mod
+
+        handle_entry = await _handle_mod.get_handle_async(incoming_handle_id, tenant_id=tenant.id)
+        if handle_entry is None:
+            raise GatewayError("句柄不存在或已过期", 400, "invalid_handle")
+        if handle_entry.tenant_id != tenant.id or handle_entry.tool_name != tool.name:
+            raise GatewayError("句柄不属于当前租户或工具", 403, "invalid_handle")
+        if handle_entry.status != "active":
+            raise GatewayError("句柄已终结，不能继续调用", 400, "handle_inactive")
+
+    # 6.02 Agent 绑定工具白名单：绑定不仅用于展示/推荐，也必须在执行入口强制校验。
+    if _agent_ctx is not None:
+        try:
+            _bound_raw = json.loads(getattr(_agent_ctx, "bound_tools", "") or "[]")
+        except Exception:  # noqa: BLE001
+            _bound_raw = []
+        if isinstance(_bound_raw, list) and _bound_raw:
+            _bound = {str(x) for x in _bound_raw}
+            if "*" not in _bound and tool_name not in _bound:
+                await run_db(db, record_audit, 
+                    db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+                    path=path, method=request.method, client_ip=client_ip, status_code=403,
+                    tool_name=tool_name, tool_action=action, decision="deny",
+                    error_message="tool_not_bound_to_agent",
+                    task_id=task_id or None,
+                )
+                raise GatewayError(
+                    f"工具 {tool_name} 未绑定到当前智能体，已拒绝调用", 403, "tool_not_bound"
+                )
+
     # 6.0 描述钉死：调用前复核 (name,description,schema) 哈希基线
     from gateway.security.desc_pinning import verify_before_call
-    pin_ok, pin_msg = verify_before_call(db, tool_name, tool.description, tool.input_schema)
+    pin_ok, pin_msg = await run_db(db, verify_before_call, db, tool_name, tool.description, tool.input_schema)
     if not pin_ok:
-        record_audit(
+        await run_db(db, record_audit, 
             db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
             path=path, method=request.method, client_ip=client_ip, status_code=403,
             tool_name=tool_name, tool_action=action, decision="deny",
@@ -1631,22 +1951,26 @@ async def handle_tool(
         )
         raise GatewayError(f"工具描述已变更，已阻断：{pin_msg}", 403, "desc_pin_violation")
 
-    if not tool_registry.validate_params(tool.input_schema, params):
-        raise GatewayError("工具参数不符合输入 Schema", 400, "bad_tool_params")
+    _param_err = tool_registry.validation_error(tool.input_schema, params)
+    if _param_err:
+        raise GatewayError(f"工具参数不符合输入 Schema：{_param_err}", 400, "bad_tool_params")
 
     # 6.05 涉密控制：工具可处理的密级必须覆盖本次数据密级
     from gateway import classified as _cls_tool
 
-    classified_on_tool = _cls_tool.is_enabled(db)
+    classified_on_tool = await run_db(db, _cls_tool.is_enabled, db)
     if classified_on_tool:
-        _level_tool = _cls_tool.declared_level(request, payload)
+        _level_tool = _cls_tool.declared_level(request, payload, db)
         _ok_tool, _why_tool = _cls_tool.check_tool(tool, _level_tool)
         if _ok_tool:
-            _agent_tool = _cls_tool.resolve_agent(db, headers, payload)
+            _agent_tool = await run_db(
+                db, _cls_tool.resolve_agent, db, headers, payload,
+                authenticated_agent=_agent_ctx, tenant_id=tenant.id,
+            )
             if _agent_tool is not None:
                 _ok_agent_tool, _why_agent_tool = _cls_tool.check_agent(_agent_tool, _level_tool)
                 if not _ok_agent_tool:
-                    record_audit(
+                    await run_db(db, record_audit, 
                         db, request_id=request_id, tenant_id=tenant.id,
                         app_id=app.id if app else None, path=path, method=request.method,
                         client_ip=client_ip, status_code=403, tool_name=tool_name,
@@ -1656,7 +1980,7 @@ async def handle_tool(
                     )
                     raise GatewayError(f"涉密管控拒绝：{_why_agent_tool}", 403, "agent_clearance_denied")
         if not _ok_tool:
-            record_audit(
+            await run_db(db, record_audit, 
                 db, request_id=request_id, tenant_id=tenant.id,
                 app_id=app.id if app else None, path=path, method=request.method,
                 client_ip=client_ip, status_code=403, tool_name=tool_name,
@@ -1668,7 +1992,7 @@ async def handle_tool(
 
     # 6.1 预算检查（有 task_id 走任务维度，否则回退会话维度）
     session_id = extract_session_id(payload, headers)
-    budget_ok, budget_used, budget_dim = await check_budget_smart(task_id, session_id)
+    budget_ok, budget_used, budget_dim = await check_budget_smart(task_id, session_id, tenant.id)
     if not budget_ok:
         raise GatewayError(
             f"{budget_dim}预算已超限（{budget_used:.4f}元 ≥ {settings.session_budget_limit}元）",
@@ -1679,19 +2003,22 @@ async def handle_tool(
     # 6.2 死循环指纹检测（连续相同调用熔断，阈值随授权画像收紧）
     fingerprint = compute_fingerprint(tool_name, action, params)
     fp_threshold = None
-    from gateway.mcp.policy import PROFILE_TEMPLATES, get_policy as _get_policy
+    from gateway.mcp.policy import get_policy as _get_policy, merge_with_custom
 
-    _active_policy = _get_policy(db, tool, tenant.id)
-    if (
-        _active_policy is not None
-        and (_active_policy.policy_profile or "basic").lower() == "fintech"
-    ):
-        # fintech 极高安全画像：连续 1 次相同调用即熔断
-        fp_threshold = PROFILE_TEMPLATES["fintech"]["fingerprint_threshold"]
+    _active_policy = await run_db(db, _get_policy, db, tool, tenant.id)
+    if _active_policy is not None:
+        # 使用合并自定义规则后的阈值（fintech 模板=2，basic/standard=3）
+        _merged_fp = await run_db(
+            db, merge_with_custom, _active_policy, tool, action, params
+        )
+        try:
+            fp_threshold = int(_merged_fp.get("fingerprint_threshold") or 0) or None
+        except (TypeError, ValueError):
+            fp_threshold = None
     if session_id and settings.fingerprint_enabled:
         fp_ok, fp_count = await check_fingerprint(session_id, fingerprint, fp_threshold)
         if not fp_ok:
-            record_audit(
+            await run_db(db, record_audit, 
                 db, request_id=request_id, tenant_id=tenant.id,
                 app_id=app.id if app else None, path=path, method=request.method,
                 client_ip=client_ip, status_code=429, tool_name=tool_name,
@@ -1705,9 +2032,14 @@ async def handle_tool(
             )
 
     # 7. 工具级授权判定
-    decision, reason, token = await authorize(db, tool, action, params, tenant.id)
+    _actor_app = app.id if app else ""
+    _actor_agent = str(getattr(_agent_ctx, "agent_id", "") or "")
+    decision, reason, token = await authorize(
+        db, tool, action, params, tenant.id,
+        issue_token=not auto_confirm, app_id=_actor_app, agent_id=_actor_agent,
+    )
     if decision == "deny":
-        record_audit(
+        await run_db(db, record_audit, 
             db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
             path=path, method=request.method, client_ip=client_ip, status_code=403,
             tool_name=tool_name, tool_action=action, decision="deny", error_message=reason,
@@ -1715,7 +2047,7 @@ async def handle_tool(
         raise GatewayError(f"工具调用被拒绝：{reason}", 403, "tool_denied")
 
     if decision == "human_confirm":
-        record_audit(
+        await run_db(db, record_audit, 
             db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
             path=path, method=request.method, client_ip=client_ip, status_code=202,
             tool_name=tool_name, tool_action=action, decision="human_confirm",
@@ -1723,12 +2055,15 @@ async def handle_tool(
         )
         from gateway.mcp.policy import READONLY_ACTIONS as _READONLY
 
-        _dual = bool(
-            classified_on_tool
-            and settings.classified_dual_control
-            and (action not in _READONLY or (tool.risk_level or "").lower() == "high")
-        )
+        def _needs_dual(tool_obj, act: str) -> bool:
+            return bool(
+                classified_on_tool
+                and settings.classified_dual_control
+                and (act not in _READONLY or (tool_obj.risk_level or "").lower() == "high")
+            )
+
         if not auto_confirm:
+            _dual = _needs_dual(tool, action)
             out = {
                 "status": "human_confirmation_required",
                 "tool": tool_name,
@@ -1741,7 +2076,7 @@ async def handle_tool(
             try:
                 from gateway.mcp.executor import preview_tool_change
 
-                _preview = await preview_tool_change(tool_name, action, params)
+                _preview = await preview_tool_change(tool_name, action, params, tenant_id=tenant.id)
                 if _preview is not None:
                     out["preview"] = _preview
             except Exception:  # noqa: BLE001
@@ -1749,9 +2084,11 @@ async def handle_tool(
             if _dual:
                 from gateway import approvals as _ap
 
-                _ticket = _ap.create_ticket(
-                    db, tool_name=tool_name, action=action,
+                _ticket = await run_db(
+                    db, _ap.create_ticket, db,
+                    tool_name=tool_name, action=action,
                     params=params, request_id=request_id,
+                    tenant_id=tenant.id,
                 )
                 out.update({
                     "approval_required": True,
@@ -1759,25 +2096,170 @@ async def handle_tool(
                     "message": f"{reason}；涉密模式下高危操作需两名不同管理员复核（工单 {_ticket.id}）",
                 })
             return out
-        tool, action, params, _ = await confirm_and_execute(db, str(payload.get("confirm_token", "")))
-        if _dual:
+
+        # auto_confirm=True：确认令牌中的 tool/action/params 才是真正要执行的调用，
+        # 不能信任请求体里的同名/不同名参数。先只读校验并重新执行全部预检，
+        # 再按令牌载荷判断双人复核，最后才原子消费令牌。
+        token_value = str(payload.get("confirm_token", ""))
+        c_tool, c_action, c_params = await peek_confirm_token(
+            db, token_value, tenant_id=tenant.id,
+            app_id=_actor_app, agent_id=_actor_agent,
+        )
+        # 重新校验当前智能体绑定：不能用他人（同租户其他 Agent）的待确认令牌
+        if _agent_ctx is not None:
+            try:
+                _c_bound_raw = json.loads(getattr(_agent_ctx, "bound_tools", "") or "[]")
+            except Exception:  # noqa: BLE001
+                _c_bound_raw = []
+            if isinstance(_c_bound_raw, list) and _c_bound_raw:
+                _c_bound = {str(x) for x in _c_bound_raw}
+                if "*" not in _c_bound and c_tool.name not in _c_bound:
+                    await run_db(db, record_audit,
+                        db, request_id=request_id, tenant_id=tenant.id,
+                        app_id=app.id if app else None,
+                        path=path, method=request.method, client_ip=client_ip, status_code=403,
+                        tool_name=c_tool.name, tool_action=c_action, decision="deny",
+                        error_message="tool_not_bound_to_agent(confirm)",
+                    )
+                    raise GatewayError(
+                        f"工具 {c_tool.name} 未绑定到当前智能体，已拒绝确认", 403, "tool_not_bound"
+                    )
+        if classified_on_tool:
+            _c_level = _cls_tool.declared_level(request, payload, db)
+            _c_ok_tool, _c_why_tool = _cls_tool.check_tool(c_tool, _c_level)
+            if not _c_ok_tool:
+                raise GatewayError(f"涉密管控拒绝：{_c_why_tool}", 403, "classification_denied")
+            _c_agent_obj = await run_db(
+                db, _cls_tool.resolve_agent, db, headers, payload,
+                authenticated_agent=_agent_ctx, tenant_id=tenant.id,
+            )
+            if _c_agent_obj is not None:
+                _c_ok_agent, _c_why_agent = _cls_tool.check_agent(_c_agent_obj, _c_level)
+                if not _c_ok_agent:
+                    raise GatewayError(f"涉密管控拒绝：{_c_why_agent}", 403, "agent_clearance_denied")
+        c_pin_ok, c_pin_msg = await run_db(
+            db, verify_before_call, db, c_tool.name, c_tool.description, c_tool.input_schema
+        )
+        if not c_pin_ok:
+            await run_db(db, record_audit,
+                db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+                path=path, method=request.method, client_ip=client_ip, status_code=403,
+                tool_name=c_tool.name, tool_action=c_action, decision="deny",
+                error_message=f"confirm desc_pin: {c_pin_msg}",
+            )
+            raise GatewayError(f"工具描述已变更，已阻断：{c_pin_msg}", 403, "desc_pin_violation")
+        c_param_err = tool_registry.validation_error(c_tool.input_schema, c_params)
+        if c_param_err:
+            raise GatewayError(
+                f"确认令牌内参数不符合输入 Schema：{c_param_err}", 400, "bad_tool_params"
+            )
+        c_decision, c_reason, _ = await authorize(
+            db, c_tool, c_action, c_params, tenant.id, issue_token=False,
+            app_id=_actor_app, agent_id=_actor_agent,
+        )
+        if c_decision == "deny":
+            await run_db(db, record_audit,
+                db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+                path=path, method=request.method, client_ip=client_ip, status_code=403,
+                tool_name=c_tool.name, tool_action=c_action, decision="deny",
+                error_message=f"confirm re-authorize denied: {c_reason}",
+            )
+            raise GatewayError(f"确认时策略已变更，拒绝执行：{c_reason}", 403, "tool_denied")
+        if _needs_dual(c_tool, c_action):
             from gateway import approvals as _ap
 
-            _ap.assert_approved(
-                db, payload.get("approval_id"),
-                tool_name=tool.name, action=action, params=params,
+            await run_db(
+                db, _ap.assert_approved, db, payload.get("approval_id"),
+                tool_name=c_tool.name, action=c_action, params=c_params,
+                tenant_id=tenant.id,
             )
+        tool, action, params, _ = await confirm_and_execute(
+            db, token_value, tenant_id=tenant.id,
+            app_id=_actor_app, agent_id=_actor_agent,
+        )
+        if tool.name != c_tool.name or action != c_action or params != c_params:
+            raise GatewayError("确认令牌内容在消费时发生变化，已拒绝执行", 409, "confirm_state_changed")
 
     # 8. 执行工具并审计计费
     start = time.perf_counter()
-    result = await execute_tool(tool.name, params)
+    # 8.01 运行时行为监控：按租户维度隔离 critical 工具（带 TTL，可恢复探测）。
+    if settings.security_tool_monitor_enabled:
+        _mon_key = f"{tenant.id}:{tool.name}"
+        if tool_monitor.is_quarantined(_mon_key):
+            await run_db(db, record_audit,
+                db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
+                path=path, method=request.method, client_ip=client_ip, status_code=403,
+                tool_name=tool.name, tool_action=action, decision="deny",
+                error_message="tool_monitor: critical behavior drift, quarantined",
+            )
+            raise GatewayError(
+                "工具运行时行为异常（critical），已被临时隔离，请管理员核查", 403, "tool_quarantined"
+            )
+    result = await execute_tool(tool.name, params, tenant_id=tenant.id)
     latency = (time.perf_counter() - start) * 1000
     cost = tool.cost_per_call
+
+    # 8.05 应用层句柄生命周期：task / MRTR 句柄创建与完成，返回给调用方
+    from gateway.mcp import handles as _handle_mod
+
+    _res_dict = result if isinstance(result, dict) else {}
+    _task_id_out = str(_res_dict.get("taskId") or _res_dict.get("task_id") or "").strip()
+    _mrtr_pending = bool(
+        _task_id_out
+        or _res_dict.get("resultType") == "input_required"
+        or _res_dict.get("inputResponses")
+    )
+    if _mrtr_pending:
+        _h_type = "mrtr" if (
+            _res_dict.get("resultType") == "input_required" or _res_dict.get("inputResponses")
+        ) else "task"
+        if handle_entry is None and incoming_handle_id:
+            handle_entry = await _handle_mod.get_handle_async(incoming_handle_id, tenant_id=tenant.id)
+        if handle_entry is None:
+            handle_entry = await _handle_mod.create_handle_async(
+                _h_type,
+                tool.name,
+                tenant.id,
+                app_id=app.id if app else "",
+                ttl_seconds=int(getattr(settings, "mcp_handle_ttl_seconds", 3600) or 3600),
+                metadata={
+                    "task_id": _task_id_out,
+                    "resultType": _res_dict.get("resultType") or "input_required",
+                    "parent_task_id": str(
+                        payload.get("parent_task_id") or payload.get("parentTaskId") or ""
+                    ),
+                },
+            )
+        if isinstance(result, dict):
+            result.setdefault("handle_id", handle_entry.handle_id)
+    elif handle_entry is not None:
+        handle_entry = await _handle_mod.complete_handle_async(handle_entry.handle_id, final_cost=cost)
+        if isinstance(result, dict):
+            result.setdefault("handle_id", incoming_handle_id)
+    elif tool.returns_task_handle and isinstance(result, dict):
+        handle_entry = await _handle_mod.create_handle_async(
+            "task",
+            tool.name,
+            tenant.id,
+            app_id=app.id if app else "",
+            ttl_seconds=int(getattr(settings, "mcp_handle_ttl_seconds", 3600) or 3600),
+            metadata={
+                "parent_task_id": str(
+                    payload.get("parent_task_id") or payload.get("parentTaskId") or ""
+                ),
+                "resultType": _res_dict.get("resultType") or "complete",
+            },
+        )
+        result.setdefault("handle_id", handle_entry.handle_id)
+
     metrics.record(tool.server or "mcp", True, latency, 0, 0, cost)
     if _agent_ctx is not None:
-        _agent_ctx.budget_used = round((_agent_ctx.budget_used or 0) + cost, 6)
-        _agent_ctx.today_calls = (_agent_ctx.today_calls or 0) + 1
-        db.commit()
+        def _charge_agent() -> None:
+            _agent_ctx.budget_used = round((_agent_ctx.budget_used or 0) + cost, 6)
+            _agent_ctx.today_calls = (_agent_ctx.today_calls or 0) + 1
+            db.commit()
+
+        await run_db(db, _charge_agent)
 
     # 8.1 工具来源可信度分级：低可信工具返回内容附加隔离标识
     isolated = False
@@ -1795,7 +2277,9 @@ async def handle_tool(
     anomaly_score = 0.0
     degrade_advice = "trusted"
     if settings.security_tool_monitor_enabled:
-        monitor_level, anomaly_score, prof = tool_monitor.observe(tool.name, result)
+        monitor_level, anomaly_score, prof = tool_monitor.observe(
+            f"{tenant.id}:{tool.name}", result
+        )
         degrade_advice = tool_monitor.degrade(monitor_level, tool.risk_level)
 
     # 8.3 防篡改审计链：工具阶段决策事件
@@ -1814,22 +2298,49 @@ async def handle_tool(
         rec = await _chain.append(tool_event)
         chain_hash = rec.link_hash
 
-    await charge_budget_smart(task_id, session_id, cost)
+    await charge_budget_smart(task_id, session_id, cost, tenant.id)
+
+    # 8.4 工具响应语义注入扫描：工具返回内容里的间接注入只标记不阻断已执行结果
+    tool_output_flagged = False
+    tool_output_reason = ""
+    if settings.semantic_inject_enabled:
+        try:
+            from gateway.governance import semantic_inject as _semantic_inject
+
+            _result_text = (
+                result if isinstance(result, str)
+                else json.dumps(result, ensure_ascii=False, default=str)
+            )
+            _out_verdict = _semantic_inject.scan_tool_response(
+                tool.name, str(_result_text)[:12000]
+            )
+            if _out_verdict.is_suspicious:
+                tool_output_flagged = True
+                tool_output_reason = _out_verdict.reason
+        except Exception:  # noqa: BLE001
+            logger.debug("semantic tool output scan failed", exc_info=True)
 
     # 把任务上下文落到审计：parent_task_id 由调用方在载荷中显式携带，
     # result_type 由工具是否返回 task handle 决定
     parent_task_id = payload.get("parent_task_id") or payload.get("parentTaskId")
     result_type = None
-    if isinstance(result, dict) and result.get("taskId"):
+    if handle_entry is not None and handle_entry.status == "active":
         result_type = "input_required"
-    record_audit(
+    elif isinstance(result, dict) and result.get("taskId"):
+        result_type = "input_required"
+    await run_db(db, record_audit, 
         db, request_id=request_id, tenant_id=tenant.id, app_id=app.id if app else None,
         path=path, method=request.method, client_ip=client_ip, status_code=200,
         latency_ms=round(latency, 2), cost=cost,
         tool_name=tool.name, tool_action=action, decision="allow",
         decision_event=json.dumps(
             {"stage": "tool", "monitor_level": monitor_level,
-             "anomaly_score": anomaly_score, "degrade": degrade_advice},
+             "anomaly_score": anomaly_score, "degrade": degrade_advice,
+             "semantic_input_flagged": semantic_flagged,
+             "semantic_input_reason": semantic_reason,
+             "semantic_output_flagged": tool_output_flagged,
+             "semantic_output_reason": tool_output_reason,
+             "handle_id": handle_entry.handle_id if handle_entry is not None else None},
             ensure_ascii=False,
         ),
         chain_hash=chain_hash,
@@ -1847,5 +2358,8 @@ async def handle_tool(
         "anomaly_score": anomaly_score,
         "degrade": degrade_advice,
         "task_id": task_id or None,
+        "handle_id": handle_entry.handle_id if handle_entry is not None else None,
+        "handle_status": handle_entry.status if handle_entry is not None else None,
+        "semantic_flagged": bool(semantic_flagged or tool_output_flagged),
         "request_id": request_id,
     }

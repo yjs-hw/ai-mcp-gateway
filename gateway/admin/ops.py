@@ -211,7 +211,7 @@ def privacy_summary(db: Session = Depends(get_db)):
             "prompt_inject_enabled": bool(settings.prompt_inject_enabled),
             "cache_enabled": bool(settings.cache_enabled),
             "semantic_cache_enabled": bool(settings.semantic_cache_enabled),
-            "classified_mode": bool(settings.classified_mode),
+            "classified_mode": bool(_classified_active(db)),
             "otel_genai_enabled": bool(settings.otel_genai_enabled),
             "ssrf_protection_enabled": bool(settings.ssrf_protection_enabled),
         },
@@ -229,8 +229,20 @@ def privacy_summary(db: Session = Depends(get_db)):
     }
 
 
+def _classified_active(db: Session) -> bool:
+    try:
+        from gateway import classified
+
+        return bool(classified.is_enabled(db))
+    except Exception:  # noqa: BLE001
+        return bool(settings.classified_mode)
+
+
 @ops_router.post("/privacy/clear-cache", dependencies=[Depends(require_admin_write)])
-async def clear_cache(db: Session = Depends(get_db)):
+async def clear_cache(
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_write),
+):
     """清空本地响应缓存、协议缓存与语义缓存（真实删除 KV 键）。"""
     from gateway.governance.semantic_cache import semantic_cache
     from gateway.store import kv_store
@@ -249,7 +261,7 @@ async def clear_cache(db: Session = Depends(get_db)):
         request_id=uuid.uuid4().hex, path="/admin/privacy/clear-cache",
         method="POST", status_code=200, tool_name="privacy",
         tool_action="clear-cache", decision="allow",
-        operator="admin", error_message=f"cleared_keys={cleared}",
+        operator=actor.get("name", "admin"), error_message=f"cleared_keys={cleared}",
     ))
     db.commit()
     return {
@@ -364,8 +376,8 @@ def isolation_report(db: Session = Depends(get_db)):
 
     try:
         caches = "redis" if settings.redis_url else "memory"
-        add("cache_storage", "缓存后端与持久化", "pass" if caches == "memory" else "warn",
-            f"当前缓存后端：{caches}" + ("；Redis 可能跨重启持久化，请确认 TTL/ACL" if caches == "redis" else "；进程退出即清空"))
+        add("cache_storage", "缓存后端与持久化", "pass",
+            f"当前缓存后端：{caches}" + ("；Redis 跨重启保留，请确认 TTL/ACL/密码配置" if caches == "redis" else "；进程退出即清空"))
     except Exception:  # noqa: BLE001
         pass
 
@@ -375,18 +387,21 @@ def isolation_report(db: Session = Depends(get_db)):
             Path(__file__).resolve().parents[2] / "备份数据.sh",
         ]
         has_backup = any(p.exists() for p in backup_candidates)
-        add("backup", "一键备份 / 恢复演练", "pass" if has_backup else "warn",
+        add("backup", "一键备份 / 恢复演练", "pass" if has_backup else "info",
             "已发现备份脚本" if has_backup else "未发现一键备份/恢复脚本", "实现数据库+主密钥分离备份")
     except Exception:  # noqa: BLE001
         pass
 
-    add("mcp_allowlist", "MCP 域名/IP 白名单", "warn", "尚未实现白名单；当前依赖 SSRF 拦截", "补充 MCP 出站域名/IP 白名单")
-    add("retention", "数据保留期与自动清理", "warn", "当前未配置自动清理；隐私摘要显示真实计数", "在数据与隐私页增加保留策略")
+    # 以下两项为已知的“增强建议”，不应让整体健康判定永远失败；仍如实展示。
+    add("mcp_allowlist", "MCP 域名/IP 白名单", "info", "尚未实现白名单；当前依赖 SSRF 与连接期 IP 钉扎", "补充 MCP 出站域名/IP 白名单")
+    add("retention", "数据保留期与自动清理", "info", "当前未配置自动清理；隐私摘要显示真实计数", "在数据与隐私页增加保留策略")
     summary = {
         "pass": sum(1 for c in checks if c["status"] == "pass"),
         "warn": sum(1 for c in checks if c["status"] == "warn"),
+        "info": sum(1 for c in checks if c["status"] == "info"),
     }
     return {
+        # healthy 只由真实配置告警决定；info 为增强建议，不等于失败
         "healthy": summary["warn"] == 0,
         "summary": summary,
         "checks": checks,

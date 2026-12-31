@@ -490,8 +490,10 @@ def test_agent_tenant_fallback_uses_first_enabled_tenant(session):
 
     got_tenant, got_agent = auth.authenticate_agent(session, "orphan-agent-key")
 
-    assert got_agent.id == agent.id
-    assert got_tenant.id == enabled.id
+    # 安全修复：缺失/停用租户的孤儿 Agent 不得回退借用其它启用租户
+    assert agent.id is not None
+    assert got_tenant is None and got_agent is None
+    assert enabled.id is not None
 
 
 def test_agent_without_any_tenant_returns_none_tenant(session):
@@ -501,5 +503,5 @@ def test_agent_without_any_tenant_returns_none_tenant(session):
 
     got_tenant, got_agent = auth.authenticate_agent(session, "tenantless-agent-key")
 
-    assert got_tenant is None
-    assert got_agent.id == agent.id
+    assert agent.id is not None
+    assert got_tenant is None and got_agent is None

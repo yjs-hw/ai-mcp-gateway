@@ -67,10 +67,12 @@ def test_mode(client):
 
 
 def test_agent_lifecycle(client):
+    tenant = client.post("/admin/tenants", headers=MASTER, json={"name": "agent-lifecycle-t"}).json()
     # 注册
     r = client.post("/admin/agents", headers=MASTER, json={
         "name": "测试Agent", "capabilities": ["chat"], "callback_url": "http://127.0.0.1:9/",
         "heartbeat_interval": 30, "budget_limit": 5.0, "risk_level": "low",
+        "tenant_id": tenant["id"],
     })
     assert r.status_code == 200, r.text
     body = r.json()
@@ -87,8 +89,8 @@ def test_agent_lifecycle(client):
     assert "agc-" not in rows[0]["credential_masked"]  # 不应暴露明文
     assert rows[0]["status"] == "offline"
 
-    # 心跳
-    r = client.post(f"/admin/agents/{agent_id}/heartbeat")
+    # 心跳：必须携带该 Agent 的凭证（或管理员鉴权）
+    r = client.post(f"/admin/agents/{agent_id}/heartbeat", headers={"X-Agent-Key": body["credential"]})
     assert r.status_code == 200
     assert r.json()["status"] == "online"
 

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from gateway import auth_session
 from gateway.config import settings
+from gateway.security.pinned_http import pinned_sync_client
 from gateway.database import get_db
 from gateway.errors import GatewayError
 from gateway.models import (
@@ -68,11 +69,27 @@ def require_admin_write(
     role = actor.get("role")
     if role == "auditor":
         raise GatewayError("没有权限：审计员为只读账号，不能做修改操作", 403, "rbac_forbidden")
-    if role == "tenant_admin" and request.url.path.startswith(
-        ("/admin/users", "/admin/tenants", "/admin/channels")
-    ):
-        raise GatewayError("没有权限：租户管理员不能修改全局账号/租户/通道", 403, "rbac_forbidden")
+    if role == "tenant_admin":
+        # 当前没有为 tenant_admin 实现按租户过滤的写接口；默认拒绝全部写入，
+        # 避免其配置 stdio MCP（本机命令执行）、换 Key、修改全局策略或复核他租户工单。
+        raise GatewayError(
+            "没有权限：租户管理员当前仅可只读访问，写接口尚未按租户开放",
+            403, "rbac_forbidden",
+        )
     return actor
+
+
+def _mask_secret(value: str) -> str:
+    """列表接口脱敏：保留可辨识前缀/尾部，不返回完整凭据。"""
+    text = str(value or "")
+    if len(text) <= 8:
+        return "****"
+    return f"{text[:4]}…{text[-4:]}"
+
+
+def _may_view_plaintext(actor: dict) -> bool:
+    """完整租户/应用 Key 仅对 owner/admin 可见；auditor 与 tenant_admin 一律掩码。"""
+    return actor.get("role") in ("owner", "admin")
 
 
 # ----------------------------------------------------------------------
@@ -614,20 +631,29 @@ def ai_value_report(days: int = 7, db: Session = Depends(get_db)):
 # 租户
 # ----------------------------------------------------------------------
 @admin_router.get("/tenants", dependencies=[Depends(require_admin)])
-def list_tenants(db: Session = Depends(get_db)):
-    return [
-        {
+def list_tenants(
+    actor: dict = Depends(require_admin), db: Session = Depends(get_db)
+):
+    """租户列表：租户管理员只看到自己的租户；非 owner/admin 不返回明文 Key。"""
+    query = db.query(Tenant)
+    if actor.get("role") == "tenant_admin" and actor.get("tenant_id"):
+        query = query.filter(Tenant.id == actor["tenant_id"])
+    show_plain = _may_view_plaintext(actor)
+    out = []
+    for t in query.all():
+        api_key = decrypt_token(t.api_key)
+        secret = decrypt_token(t.secret)
+        out.append({
             "id": t.id,
             "name": t.name,
-            "api_key": decrypt_token(t.api_key),
-            "secret": decrypt_token(t.secret),
+            "api_key": api_key if show_plain else _mask_secret(api_key),
+            "secret": secret if show_plain else _mask_secret(secret),
             "rate_limit": t.rate_limit,
             "quota_limit": t.quota_limit,
             "quota_used": t.quota_used,
             "enabled": t.enabled,
-        }
-        for t in db.query(Tenant).all()
-    ]
+        })
+    return out
 
 
 @admin_router.post("/tenants", dependencies=[Depends(require_admin_write)])
@@ -682,18 +708,23 @@ def delete_tenant(tenant_id: str, db: Session = Depends(get_db)):
 # 应用
 # ----------------------------------------------------------------------
 @admin_router.get("/apps", dependencies=[Depends(require_admin)])
-def list_apps(db: Session = Depends(get_db)):
+def list_apps(actor: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    """应用列表：tenant_admin 仅见本租户应用；非 owner/admin 不返回明文 app_key。"""
+    query = db.query(App)
+    if actor.get("role") == "tenant_admin":
+        query = query.filter(App.tenant_id == (actor.get("tenant_id") or "__none__"))
+    show_plain = _may_view_plaintext(actor)
     return [
         {
             "id": a.id,
             "tenant_id": a.tenant_id,
             "name": a.name,
-            "app_key": decrypt_token(a.app_key),
+            "app_key": decrypt_token(a.app_key) if show_plain else _mask_secret(decrypt_token(a.app_key)),
             "permissions": a.permissions,
             "rate_limit": a.rate_limit,
             "enabled": a.enabled,
         }
-        for a in db.query(App).all()
+        for a in query.all()
     ]
 
 
@@ -1141,7 +1172,6 @@ def apply_policy(body: PolicyApplyIn, db: Session = Depends(get_db)):
 @admin_router.get("/selfcheck", dependencies=[Depends(require_admin)])
 def selfcheck(db: Session = Depends(get_db)):
     """一键诊断：依赖、数据库、通道、安全默认项，返回可操作中文提示。"""
-    import httpx as _httpx
 
     checks = []
 
@@ -1185,7 +1215,8 @@ def selfcheck(db: Session = Depends(get_db)):
                 from gateway.security.ssrf import assert_url_allowed
 
                 assert_url_allowed(c.base_url)
-            _httpx.get(c.base_url, timeout=3, follow_redirects=False)
+            with pinned_sync_client(timeout=3, follow_redirects=False) as _client:
+                _client.get(c.base_url)
             reachable += 1
         except Exception:
             pass
@@ -1305,6 +1336,12 @@ async def create_mcp_server(body: McpServerIn, db: Session = Depends(get_db)):
         except Exception:  # noqa: BLE001 - 清理失败不掩盖原始同步错误
             db.rollback()
         _drop_routes(server_id)
+        try:
+            from gateway.mcp.client import _mark_routes_changed
+
+            _mark_routes_changed(db)
+        except Exception:  # noqa: BLE001
+            pass
         raise
     srv.last_sync_at = datetime.utcnow()
     db.commit()
@@ -1337,6 +1374,12 @@ def delete_mcp_server(server_id: str, db: Session = Depends(get_db)):
     db.delete(srv)
     db.commit()
     _drop_routes(server_id)
+    try:
+        from gateway.mcp.client import _mark_routes_changed
+
+        _mark_routes_changed(db)
+    except Exception:  # noqa: BLE001
+        pass
     return {"deleted": server_id}
 
 
@@ -1493,19 +1536,30 @@ def set_agent_clearance(agent_id: str, body: ClearanceIn, db: Session = Depends(
 # 双人复核：高危工具工单
 # ----------------------------------------------------------------------
 def _approver_identity(x_admin_key: str = Header(default="", alias="X-Admin-Key"), db: Session = Depends(get_db)) -> str:
-    if x_admin_key == settings.admin_master_key:
+    import hmac
+
+    if hmac.compare_digest(x_admin_key, settings.admin_master_key):
         return "master"
-    if x_admin_key == settings.admin_auditor_key:
+    if settings.admin_auditor_key and hmac.compare_digest(
+        x_admin_key, settings.admin_auditor_key
+    ):
         return "auditor"
     user = auth_session.find_user_by_admin_key(db, x_admin_key)
     return user.name if user else "admin"
 
 
 @admin_router.get("/approvals", dependencies=[Depends(require_admin)])
-def list_approvals(status: str = "", limit: int = 50, db: Session = Depends(get_db)):
+def list_approvals(
+    status: str = "",
+    limit: int = 50,
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     from gateway import approvals as _ap
 
     q = db.query(ApprovalTicket)
+    if actor.get("role") == "tenant_admin":
+        q = q.filter(ApprovalTicket.tenant_id == (actor.get("tenant_id") or "__none__"))
     if status:
         q = q.filter(ApprovalTicket.status == status)
     rows = q.order_by(ApprovalTicket.created_at.desc()).limit(min(limit, 200)).all()
@@ -1807,6 +1861,13 @@ def register_agent(body: AgentIn, db: Session = Depends(get_db)):
     agent_id = "agent-" + uuid.uuid4().hex[:16]
     credential_plain = "agc-" + _secrets.token_hex(16)
 
+    # 企业级隔离：新注册 Agent 必须显式归属一个启用中的租户
+    if not body.tenant_id:
+        raise GatewayError("Agent 必须绑定租户（tenant_id 不能为空）", 400, "agent_tenant_required")
+    _agent_tenant = db.get(Tenant, body.tenant_id)
+    if _agent_tenant is None or not _agent_tenant.enabled:
+        raise GatewayError("Agent 绑定的租户不存在或已停用", 400, "agent_tenant_invalid")
+
     # 校验绑定工具存在
     bound = []
     for tn in body.tool_names:
@@ -1839,9 +1900,12 @@ def register_agent(body: AgentIn, db: Session = Depends(get_db)):
 
 
 @admin_router.get("/agents", dependencies=[Depends(require_admin)])
-def list_agents(db: Session = Depends(get_db)):
+def list_agents(actor: dict = Depends(require_admin), db: Session = Depends(get_db)):
     """Agent 卡片列表：凭证只返回掩码。"""
-    rows = db.query(AgentRegistry).order_by(AgentRegistry.created_at.desc()).all()
+    q = db.query(AgentRegistry)
+    if actor.get("role") == "tenant_admin":
+        q = q.filter(AgentRegistry.tenant_id == (actor.get("tenant_id") or "__none__"))
+    rows = q.order_by(AgentRegistry.created_at.desc()).all()
     out = []
     for a in rows:
         try:
@@ -1872,11 +1936,34 @@ def list_agents(db: Session = Depends(get_db)):
 
 
 @admin_router.post("/agents/{agent_id}/heartbeat")
-def agent_heartbeat(agent_id: str, db: Session = Depends(get_db)):
-    """Agent 心跳：更新 last_heartbeat_at 并置为 online。"""
+def agent_heartbeat(
+    agent_id: str,
+    x_agent_key: str = Header(default="", alias="X-Agent-Key"),
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    gw_session: Optional[str] = Cookie(default=None, alias=auth_session.SESSION_COOKIE),
+    db: Session = Depends(get_db),
+):
+    """Agent 心跳：必须持该 Agent 的 X-Agent-Key，或持管理员会话/Key。
+
+    只读审计员不能改状态；租户管理员只能刷新自己租户的 Agent。
+    """
     agent = db.query(AgentRegistry).filter(AgentRegistry.agent_id == agent_id).first()
     if not agent:
         raise GatewayError("Agent 不存在", 404, "agent_not_found")
+    if x_agent_key:
+        from gateway.security.auth import authenticate_agent
+
+        _tenant, authed = authenticate_agent(db, x_agent_key)
+        if authed is None or authed.agent_id != agent_id:
+            raise GatewayError("Agent 凭证无效", 401, "agent_unauthorized")
+    else:
+        actor = _resolve_actor(x_admin_key, gw_session, db)
+        if actor.get("role") == "auditor":
+            raise GatewayError("没有权限：审计员为只读账号", 403, "rbac_forbidden")
+        if actor.get("role") == "tenant_admin" and str(agent.tenant_id or "") != str(
+            actor.get("tenant_id") or ""
+        ):
+            raise GatewayError("没有权限：不能刷新其他租户的 Agent", 403, "rbac_forbidden")
     agent.last_heartbeat_at = datetime.utcnow()
     agent.status = "online"
     db.commit()
@@ -1909,7 +1996,6 @@ def resume_agent(agent_id: str, db: Session = Depends(get_db)):
 def test_agent_connection(agent_id: str, db: Session = Depends(get_db)):
     """对 callback_url 发轻探；出站前执行 SSRF 校验，且不跟随重定向。"""
     import time as _time
-    import httpx as _httpx
 
     agent = db.query(AgentRegistry).filter(AgentRegistry.agent_id == agent_id).first()
     if not agent:
@@ -1926,7 +2012,8 @@ def test_agent_connection(agent_id: str, db: Session = Depends(get_db)):
             except SsrfBlocked:
                 return {"ok": False, "latency_ms": 0.0,
                         "detail": "回调地址被 SSRF 防护拦截（仅允许公网地址或显式白名单主机）"}
-        r = _httpx.get(agent.callback_url, timeout=3.0, follow_redirects=False)
+        with pinned_sync_client(timeout=3.0, follow_redirects=False) as _client:
+            r = _client.get(agent.callback_url)
         latency = (_time.time() - t0) * 1000
         ok = 200 <= r.status_code < 500
         return {"ok": ok, "latency_ms": round(latency, 2),

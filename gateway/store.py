@@ -45,6 +45,24 @@ class MemoryBackend:
             expire_at = time.time() + ttl if ttl else None
             self._data[key] = (value, expire_at)
 
+    async def set_nx(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
+        """原子“不存在才写入”，用于 nonce / 幂等占位。"""
+        async with self._lock:
+            if self._live(key) is not None:
+                return False
+            expire_at = time.time() + ttl if ttl else None
+            self._data[key] = (value, expire_at)
+            return True
+
+    async def pop(self, key: str) -> Any:
+        """原子读取并删除（单次消费令牌）。"""
+        async with self._lock:
+            item = self._live(key)
+            if item is None:
+                return None
+            self._data.pop(key, None)
+            return item[0]
+
     async def incr(self, key: str, ttl: Optional[int] = None) -> int:
         async with self._lock:
             item = self._live(key)
@@ -199,21 +217,28 @@ class RedisBackend:
     async def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         await self._redis.set(key, value, ex=ttl)
 
+    async def set_nx(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
+        return bool(await self._redis.set(key, value, ex=ttl, nx=True))
+
+    async def pop(self, key: str) -> Any:
+        # Lua 原子 GET+DEL，避免两个副本同时消费同一确认令牌。
+        script = (
+            "local v = redis.call('GET', KEYS[1]); "
+            "if v then redis.call('DEL', KEYS[1]) end; return v"
+        )
+        return await self._redis.eval(script, 1, key)
+
     async def incr(self, key: str, ttl: Optional[int] = None) -> int:
-        async with self._redis.pipeline() as pipe:
-            pipe.incr(key)
-            if ttl:
-                pipe.expire(key, ttl)
-            results = await pipe.execute()
-        return int(results[0])
+        # 仅首次创建 key 时设置过期时间；后续 INCR 不重置 TTL，
+        # 与 MemoryBackend 的固定窗口语义保持一致（避免持续流量下窗口永不归零）。
+        if ttl:
+            await self._redis.set(key, 0, nx=True, ex=ttl)
+        return int(await self._redis.incr(key))
 
     async def incrbyfloat(self, key: str, amount: float, ttl: Optional[int] = None) -> float:
-        async with self._redis.pipeline() as pipe:
-            pipe.incrbyfloat(key, amount)
-            if ttl:
-                pipe.expire(key, ttl)
-            results = await pipe.execute()
-        return float(results[0])
+        if ttl:
+            await self._redis.set(key, 0, nx=True, ex=ttl)
+        return float(await self._redis.incrbyfloat(key, amount))
 
     async def exists(self, key: str) -> bool:
         return bool(await self._redis.exists(key))
@@ -288,6 +313,12 @@ class KVStore:
 
     async def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         await self.backend.set(key, value, ttl)
+
+    async def set_nx(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
+        return await self.backend.set_nx(key, value, ttl)
+
+    async def pop(self, key: str) -> Any:
+        return await self.backend.pop(key)
 
     async def incr(self, key: str, ttl: Optional[int] = None) -> int:
         return await self.backend.incr(key, ttl)

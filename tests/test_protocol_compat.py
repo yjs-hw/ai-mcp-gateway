@@ -657,8 +657,17 @@ def test_stream_fallback_before_first_token(ctx):
             },
         )
         assert resp.status_code == 200, resp.text
-        assert '"content":"po"' in resp.text
-        assert '"content":"ng"' in resp.text
+        # 流式输出策略会按尾部窗口重新分块（防止 PII 跨 chunk 截断），
+        # 因此断言协议完整性与拼接后的语义内容，而不是固定 chunk 边界。
+        contents = []
+        for line in resp.text.splitlines():
+            if not line.startswith("data: ") or line.strip() == "data: [DONE]":
+                continue
+            payload = json.loads(line[6:])
+            delta = (payload.get("choices") or [{}])[0].get("delta") or {}
+            if isinstance(delta.get("content"), str):
+                contents.append(delta["content"])
+        assert "".join(contents) == "pong"
         assert "data: [DONE]" in resp.text
     finally:
         db = Session()

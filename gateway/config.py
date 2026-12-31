@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     tool_confirm_ttl: int = 300  # 人工确认 token 有效期（秒）
     # 外部 stdio MCP Server 握手/调用总超时（秒）；npx/uvx 首次拉包可能较慢
     mcp_stdio_timeout: float = 60.0
+    # 演示/占位工具默认禁止执行；仅显式设置 ALLOW_DEMO_MODE=true 时放行
+    allow_demo_mode: bool = False
     # ---- v1.4 个人 MCP Harness：真实本地工具工作区 ----
     personal_workspace_dir: str = "workspace"       # 相对工程根目录；可设为绝对路径
     personal_workspace_max_chars: int = 40000       # 单次读取/返回的最大字符数
@@ -46,6 +48,7 @@ class Settings(BaseSettings):
 
     # ---- 提示词注入检测 ----
     prompt_inject_enabled: bool = True
+    semantic_inject_enabled: bool = True
     prompt_inject_policy: str = "block"  # block / mark
 
     # ---- 语义缓存 ----
@@ -66,10 +69,12 @@ class Settings(BaseSettings):
     # ---- 动态自适应超时 ----
     adaptive_timeout_enabled: bool = True
     timeout_safety_factor: float = 2.5    # 动态超时 = 历史P95 * 安全冗余系数
-    timeout_min_ms: float = 500.0         # 动态超时下限
+    # 动态超时下限：真实大模型非流式回答常需 10–60 秒，过低会把正常请求误判超时
+    timeout_min_ms: float = 30000.0
 
     # ---- Agent 会话级预算熔断 ----
     session_budget_enabled: bool = True
+    session_budget_ttl: int = 86400  # 秒；会话/任务预算计数最长保留一天
     session_budget_limit: float = 0.5     # 会话累计成本阈值（元），超限熔断
 
     # ---- 死循环指纹检测 ----
@@ -118,6 +123,7 @@ class Settings(BaseSettings):
 
     # ---- 管理员密钥文件（首次启动自动生成随机密钥；开发模式跳过）----
     admin_key_file: str = "admin_key.txt"
+    admin_auditor_key_file: str = "admin_auditor_key.txt"
 
     # ---- 工具描述钉死（防 Deadbugz 调用计数门控投毒）----
     desc_pin_enabled: bool = True

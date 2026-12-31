@@ -14,12 +14,13 @@ class State(str, Enum):
 
 
 class _Stat:
-    __slots__ = ("state", "failures", "opened_at")
+    __slots__ = ("state", "failures", "opened_at", "probe_inflight")
 
     def __init__(self) -> None:
         self.state = State.CLOSED
         self.failures = 0
         self.opened_at = 0.0
+        self.probe_inflight = 0
 
 
 class CircuitBreaker:
@@ -46,15 +47,21 @@ class CircuitBreaker:
             if stat.state == State.OPEN:
                 if time.monotonic() - stat.opened_at >= self.OPEN_DURATION:
                     stat.state = State.HALF_OPEN
-                    return True  # 放行一次探测
+                    stat.probe_inflight = 1
+                    return True  # 只放行一个半开探测请求
                 return False
-            return True  # HALF_OPEN
+            # HALF_OPEN：探测在途时其余流量继续熔断，避免雪崩式涌入未恢复上游
+            if stat.probe_inflight <= 0:
+                stat.probe_inflight = 1
+                return True
+            return False
 
     def record_success(self, channel_id: str) -> None:
         with self._lock:
             stat = self._stat(channel_id)
             stat.state = State.CLOSED
             stat.failures = 0
+            stat.probe_inflight = 0
 
     def record_failure(self, channel_id: str) -> None:
         with self._lock:
@@ -63,3 +70,4 @@ class CircuitBreaker:
             if stat.state == State.HALF_OPEN or stat.failures >= self.FAILURE_THRESHOLD:
                 stat.state = State.OPEN
                 stat.opened_at = time.monotonic()
+            stat.probe_inflight = 0

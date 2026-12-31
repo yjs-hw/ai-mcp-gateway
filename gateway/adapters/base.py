@@ -9,6 +9,7 @@ import httpx
 
 from gateway.config import settings
 from gateway.security.crypto import decrypt_token
+from gateway.security.pinned_http import pinned_async_client
 from gateway.security.ssrf import assert_url_allowed, SsrfBlocked
 
 
@@ -40,7 +41,7 @@ def _get_client() -> httpx.AsyncClient:
     if _client is None or loop is not _client_loop:
         # 默认超时防止未显式传 timeout 的调用无限等待；单次调用仍可覆盖。
         # 出站统一不自动跟随 3xx：重定向目标可能指向内网，必须由网关逐跳校验后拒绝。
-        _client = httpx.AsyncClient(
+        _client = pinned_async_client(
             timeout=httpx.Timeout(settings.upstream_timeout), follow_redirects=False
         )
         _client_loop = loop
@@ -115,11 +116,14 @@ class BaseAdapter(abc.ABC):
             try:
                 assert_url_allowed(url)
             except SsrfBlocked as exc:
-                raise AdapterError(f"出站 SSRF 防护拦截: {exc}", 403) from exc
+                # 不把解析到的内网 IP / 完整 URL 回显给调用方
+                raise AdapterError("出站 SSRF 防护拦截: 目标命中内网/回环/链路本地黑名单", 403) from exc
         try:
             resp = await _get_client().post(
                 url, json=payload, headers=self.build_headers(), timeout=timeout
             )
+        except SsrfBlocked as exc:
+            raise AdapterError("出站 SSRF 防护拦截: 连接期解析地址命中黑名单", 403) from exc
         except httpx.TimeoutException as exc:
             raise AdapterError(f"上游请求超时: {self.provider}", 504) from exc
         except httpx.HTTPError as exc:

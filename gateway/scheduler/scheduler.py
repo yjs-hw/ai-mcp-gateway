@@ -81,10 +81,14 @@ class Scheduler:
         with self._lock:
             cw = self._current_weight
             weights = {c.id: c.weight for c in channels}
+            # 只清理/选择当前候选通道，已下线通道残留的高权重不能让 max 选中幽灵节点
+            for cid in list(cw):
+                if cid not in weights:
+                    cw.pop(cid, None)
             for c in channels:
                 cw[c.id] = cw.get(c.id, 0) + weights[c.id]
             total = sum(weights.values())
-            best_id = max(cw, key=lambda cid: cw[cid])
+            best_id = max(weights, key=lambda cid: cw[cid])
             cw[best_id] -= total
             return next(c for c in channels if c.id == best_id)
 
@@ -196,9 +200,18 @@ class Scheduler:
         elif strategy == "best_precision":
             selected = max(channels, key=lambda c: c.precision_score)
             reason = "选择精度评分最高的通道"
-        elif strategy in ("round_robin", "weighted_round_robin"):
-            selected = self.select(channels, strategy, scenario, key=key)
-            reason = "按轮询/权重顺序选择"
+        elif strategy == "round_robin":
+            # 解释接口必须无副作用：只读模拟轮询游标，不推进生产轮询状态
+            with self._lock:
+                idx = self._rr_index.get(key, 0)
+            selected = channels[idx % len(channels)]
+            reason = "按轮询顺序模拟选择（不改变轮询状态）"
+        elif strategy == "weighted_round_robin":
+            with self._lock:
+                cw = {c.id: self._current_weight.get(c.id, 0) + c.weight for c in channels}
+            best_id = max(cw, key=lambda cid: cw[cid])
+            selected = next(c for c in channels if c.id == best_id)
+            reason = "按平滑加权轮询模拟选择（不改变权重状态）"
         else:
             selected = self.select(channels, strategy, scenario, key=key)
             reason = "按策略选择"

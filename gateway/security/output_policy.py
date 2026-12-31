@@ -53,10 +53,43 @@ def scan_output_injection(text: str) -> list[Decision]:
 
 
 def mask_sensitive(text: str) -> str:
-    """对响应文本做二次脱敏（PII + 密钥/凭据掩码）。"""
+    """对响应文本做二次脱敏（PII + 多种密钥/凭据掩码）。
+
+    复用 SecretsDetector 的规则覆盖面：sk-、Bearer、AWS AKIA/ASIA、api_key/
+    secret_key 字段、数据库连接串、PEM 私钥块；不再只遮 sk- 和 password。
+    """
     text = desensitize.mask_text(text)
     text = _SECRET_MASK_RE.sub("sk-****", text)
     text = re.sub(r"(password\s*[=:]\s*)\S+", r"\1****", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{16,128}", r"\1****", text
+    )
+    text = re.sub(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "AKIA****", text)
+    text = re.sub(
+        r"(?i)\b((?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret)"
+        r"(?:\s*[=:]\s*|\s+))[A-Za-z0-9_\-]{12,128}",
+        r"\1****",
+        text,
+    )
+    text = re.sub(
+        r"(?i)\b(mysql|postgres|redis|mongo(?:db)?|jdbc):(?://|//)[^\s'\"]+",
+        r"\1://****",
+        text,
+    )
+    text = re.sub(
+        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?"
+        r"-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        "[PRIVATE_KEY]",
+        text,
+        flags=re.DOTALL,
+    )
+    # 兜底：私钥只有 BEGIN 头（无 END）或 SecretsDetector 仍能识别的内容
+    if _SECRETS.detect([text]):
+        text = re.sub(
+            r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+            "[PRIVATE_KEY]",
+            text,
+        )
     return text
 
 

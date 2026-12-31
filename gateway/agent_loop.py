@@ -29,7 +29,7 @@ from starlette.datastructures import Headers
 
 from gateway.config import settings
 from gateway.errors import GatewayError
-from gateway.models import ToolPolicy, ToolRegistry
+from gateway.models import ToolRegistry
 
 MAX_STEPS_HARD = 8
 
@@ -70,13 +70,9 @@ def _parse_tool_names(raw) -> list[str]:
 
 
 def _tool_actions(db: Session, tool: ToolRegistry, tenant_id: str) -> list[str]:
-    rows = (
-        db.query(ToolPolicy)
-        .filter(ToolPolicy.tool_id == tool.id)
-        .all()
-    )
-    tenant_rows = [p for p in rows if p.tenant_id == tenant_id]
-    policy = tenant_rows[0] if tenant_rows else (rows[0] if rows else None)
+    from gateway.mcp.policy import get_policy
+
+    policy = get_policy(db, tool, tenant_id)
     if policy is None:
         return ["query"]
     return [a.strip() for a in (policy.allowed_actions or "query").split(",") if a.strip()]

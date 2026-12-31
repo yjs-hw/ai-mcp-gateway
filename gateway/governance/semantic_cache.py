@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from typing import Optional
 
 from gateway.config import settings
@@ -62,7 +63,6 @@ async def _embed(text: str) -> list[float]:
     """调用外部嵌入服务获取文本向量（OpenAI 兼容 /embeddings 协议）。"""
     if text in _EMBED_CACHE:
         return _EMBED_CACHE[text]
-    import httpx  # 延迟导入，未配置嵌入后端时零开销
 
     url = settings.semantic_cache_embed_url.rstrip("/") + "/embeddings"
     if settings.ssrf_protection_enabled:
@@ -81,7 +81,9 @@ async def _embed(text: str) -> list[float]:
         "input": [text],
     }
     try:
-        async with httpx.AsyncClient(
+        from gateway.security.pinned_http import pinned_async_client
+
+        async with pinned_async_client(
             timeout=settings.semantic_cache_embed_timeout, follow_redirects=False
         ) as client:
             resp = await client.post(url, headers=headers, json=payload)
@@ -135,6 +137,54 @@ def _extract_prompt(payload: dict) -> str:
     return ""
 
 
+def _temperature_is_zero(payload: dict) -> bool:
+    raw = payload.get("temperature", 1.0)
+    if raw is None or raw == "":
+        raw = 0.0
+    try:
+        return float(raw) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _semantic_scope(payload: dict, namespace: str) -> str:
+    """语义缓存隔离域：调用方 namespace + model + system/格式/采样参数指纹。
+
+    防止同一句话问不同模型、不同 system prompt 或不同 response_format 时互相串答。
+    """
+    model = str(payload.get("model") or "")
+    systems: list[str] = []
+    messages = payload.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            if isinstance(msg, dict) and msg.get("role") == "system":
+                content = msg.get("content")
+                if isinstance(content, str):
+                    systems.append(content)
+                elif isinstance(content, list):
+                    systems.extend(
+                        str(p.get("text", "")) for p in content
+                        if isinstance(p, dict) and p.get("type") == "text"
+                    )
+    sys_text = "\n".join(systems) or str(payload.get("system") or "")
+    extra = {
+        "model": model,
+        "system": sys_text,
+        "response_format": payload.get("response_format"),
+        "temperature": payload.get("temperature", 1.0),
+        "top_p": payload.get("top_p"),
+        "max_tokens": payload.get("max_tokens"),
+        "tools_none": not (payload.get("tools") or payload.get("tool_choice")),
+    }
+    digest = _text_key(json.dumps(extra, sort_keys=True, ensure_ascii=False, default=str))[:24]
+    return f"{namespace}|sem:{digest}"
+
+
+def _numeric_entities(text: str) -> set[str]:
+    """订单号/ID/金额等数字实体：近似问句里数字不同时不得共享缓存答案。"""
+    return set(re.findall(r"\d+", text or ""))
+
+
 def is_semantic_cacheable(payload: dict) -> bool:
     """语义缓存仅对确定性请求生效，避免随机响应被错误复用。"""
     if not settings.semantic_cache_enabled:
@@ -146,7 +196,7 @@ def is_semantic_cacheable(payload: dict) -> bool:
         return False
     if payload.get("use_cache"):
         return True
-    return float(payload.get("temperature", 1.0) or 0.0) == 0.0
+    return _temperature_is_zero(payload)
 
 
 class SemanticCache:
@@ -158,19 +208,27 @@ class SemanticCache:
         prompt = _extract_prompt(payload)
         if not prompt:
             return False, None
+        scope = _semantic_scope(payload, namespace)
+        prompt_entities = _numeric_entities(prompt)
         vec = await _vectorize(prompt)
         best_sim = 0.0
         best_key: Optional[str] = None
+        best_entry: Optional[dict] = None
         stale: list[str] = []
-        prefix = f"{namespace}:" if namespace else ""
+        prefix = f"{scope}:"
         for key in self._index:
-            if prefix and not key.startswith(prefix):
+            if not key.startswith(prefix):
                 continue
             raw = await kv_store.get(f"{_VALUE_PREFIX}{key}")
             if raw is None:
                 stale.append(key)
                 continue
             entry = json.loads(raw)
+            if not isinstance(entry, dict):
+                stale.append(key)
+                continue
+            if _numeric_entities(str(entry.get("prompt") or "")) != prompt_entities:
+                continue
             cand = entry.get("vec") or []
             if len(cand) != len(vec):
                 # 轻量特征与嵌入向量维度不同，跳过不可比条目
@@ -179,11 +237,11 @@ class SemanticCache:
             if sim > best_sim:
                 best_sim = sim
                 best_key = key
+                best_entry = entry
         for key in stale:
             self._index.discard(key)
-        if best_key is not None and best_sim >= settings.semantic_cache_threshold:
-            entry = json.loads(await kv_store.get(f"{_VALUE_PREFIX}{best_key}"))
-            return True, entry
+        if best_key is not None and best_entry is not None and best_sim >= settings.semantic_cache_threshold:
+            return True, best_entry
         return False, None
 
     async def store(self, payload: dict, data: dict, channel_id: Optional[str] = None,
@@ -192,13 +250,14 @@ class SemanticCache:
         prompt = _extract_prompt(payload)
         if not prompt:
             return
+        scope = _semantic_scope(payload, namespace)
         key = _text_key(prompt)
-        if namespace:
-            key = f"{namespace}:{key}"
+        key = f"{scope}:{key}"
         entry = {
             "vec": await _vectorize(prompt),
             "data": data,
             "channel_id": channel_id,
+            "prompt": prompt,
         }
         await kv_store.set(
             f"{_VALUE_PREFIX}{key}",

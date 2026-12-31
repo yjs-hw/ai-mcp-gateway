@@ -74,23 +74,7 @@ def resolve_allowed_ips(url: str) -> list[str]:
     host = urlparse(url).hostname
     if not host:
         raise SsrfBlocked(url, "no host")
-    if _allowlisted(host):
-        try:
-            return [info[4][0] for info in socket.getaddrinfo(host, None)]
-        except socket.gaierror as exc:
-            raise SsrfBlocked(url, f"dns resolve failed: {exc}") from exc
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror as exc:
-        raise SsrfBlocked(url, f"dns resolve failed: {exc}") from exc
-    allowed: list[str] = []
-    for info in infos:
-        ip_str = info[4][0]
-        ip = ipaddress.ip_address(ip_str)
-        if _is_blocked(ip):
-            raise SsrfBlocked(url, f"target resolves to blocked address {ip_str}")
-        allowed.append(ip_str)
-    return allowed
+    return resolve_host_allowed_ips(host, 0)
 
 
 def assert_peer_ip_pinned(url: str, peer_ip: str) -> None:
@@ -98,3 +82,36 @@ def assert_peer_ip_pinned(url: str, peer_ip: str) -> None:
     allowed = set(resolve_allowed_ips(url))
     if peer_ip not in allowed:
         raise SsrfBlocked(url, f"peer ip {peer_ip} not in pinned resolve set {sorted(allowed)}")
+
+def resolve_host_allowed_ips(host: str, port: int = 0) -> list[str]:
+    """解析主机并返回全部非黑名单 IP；用于连接期固定解析结果，防 DNS 重绑定。"""
+    host = str(host or "").strip()
+    if not host:
+        raise SsrfBlocked("", "no host")
+    # IP 字面量不触发 DNS
+    try:
+        ip = ipaddress.ip_address(host)
+        if _is_blocked(ip) and not _allowlisted(host):
+            raise SsrfBlocked(host, f"target resolves to blocked address {host}")
+        return [host]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, port or None, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise SsrfBlocked(host, f"dns resolve failed: {exc}") from exc
+    allowed: list[str] = []
+    for info in infos:
+        ip_str = info[4][0]
+        if ip_str in allowed:
+            continue
+        ip = ipaddress.ip_address(ip_str)
+        if _allowlisted(host):
+            allowed.append(ip_str)
+            continue
+        if _is_blocked(ip):
+            raise SsrfBlocked(host, f"target resolves to blocked address {ip_str}")
+        allowed.append(ip_str)
+    if not allowed:
+        raise SsrfBlocked(host, "no usable address")
+    return allowed

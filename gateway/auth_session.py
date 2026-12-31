@@ -163,9 +163,16 @@ def find_user_by_admin_key(db: Session, key: str) -> Optional[AdminUser]:
 def actor_from_key(db: Session, key: str) -> Optional[dict]:
     if not key:
         return None
-    if key == settings.admin_master_key:
+    if hmac.compare_digest(key, settings.admin_master_key):
         return {"name": "master", "role": "owner", "user_id": "", "via": "key", "tenant_id": ""}
-    if key == settings.admin_auditor_key:
+    # 审计员默认值只允许开发/测试模式使用；生产环境必须使用启动时生成的随机密钥。
+    from gateway.security.keygen import DEFAULT_AUDITOR_KEY, is_dev_mode
+
+    if (
+        settings.admin_auditor_key
+        and hmac.compare_digest(key, settings.admin_auditor_key)
+        and (settings.admin_auditor_key != DEFAULT_AUDITOR_KEY or is_dev_mode())
+    ):
         return {"name": "auditor", "role": "auditor", "user_id": "", "via": "key", "tenant_id": ""}
     user = find_user_by_admin_key(db, key)
     if user is None:

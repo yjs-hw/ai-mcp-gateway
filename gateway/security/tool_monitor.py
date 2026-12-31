@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -32,6 +33,8 @@ class ToolProfile:
     schema_fields: set = field(default_factory=set)   # 已知 Schema 字段
     error_codes: dict = field(default_factory=dict)   # 错误码 -> 次数
     anomaly_score: float = 0.0            # 0-1 漂移得分
+    critical_since: float = 0.0            # 首次进入 critical 的 monotonic 时间
+    updated_at: float = 0.0
 
 
 _profiles: dict[str, ToolProfile] = {}
@@ -43,6 +46,7 @@ BODY_DRIFT_CRITICAL = 2.5 # 偏离基线倍数 -> critical
 SCHEMA_UNKNOWN_WARNING = 0.3   # Schema 外字段占比 -> warning
 SCHEMA_UNKNOWN_CRITICAL = 0.6  # Schema 外字段占比 -> critical
 ERROR_DIST_SHIFT = 0.5         # 错误码分布偏移幅度 -> warning
+QUARANTINE_TTL = 300.0         # critical 隔离的最长时间，之后放行一次探测
 
 
 def _lock_for(tool: str) -> threading.Lock:
@@ -59,23 +63,31 @@ def _body_bytes(result) -> int:
 
 
 def _schema_fields_of(tool) -> set:
-    # 优先读取注册表输入 Schema；无则回退工具对象字段
-    try:
-        from gateway.mcp import get_registry
-        from gateway.database import get_db
+    """读取工具**输出** Schema 字段名；没有显式输出 Schema 时返回空集。
 
-        db = next(get_db())
-        reg = get_registry(db).list(db)
-        db.close()
-        for t in reg:
-            if t.name == tool:
-                schema = t.input_schema or {}
-                fields = set(schema.get("properties", {}).keys())
-                out = schema.get("output", {})
-                if isinstance(out, dict):
-                    fields |= set(out.get("properties", {}).keys())
-                return fields
-    except Exception:
+    注意：工具入参字段（input_schema.properties）不能拿来和响应键比较，
+    否则内置 read_text_file 等正常返回会被误判为 100% 未知字段漂移。
+    """
+    try:
+        from gateway.database import SessionLocal
+        from gateway.models import ToolRegistry
+
+        db = SessionLocal()
+        try:
+            t = db.query(ToolRegistry).filter(ToolRegistry.name == tool).first()
+            if t is None:
+                return set()
+            raw = getattr(t, "output_schema", "") or "{}"
+            if not raw:
+                return set()
+            schema = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(schema, dict):
+                return set()
+            props = schema.get("properties")
+            return set(props.keys()) if isinstance(props, dict) else set()
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001
         pass
     return set()
 
@@ -103,6 +115,20 @@ def observe(tool: str, result) -> tuple[str, float, ToolProfile]:
 
     with _lock_for(tool):
         prof = _profiles.setdefault(tool, ToolProfile(tool=tool))
+        old_baseline = prof.baseline_body_bytes
+        old_samples = prof.sample_count
+        if not prof.schema_fields:
+            prof.schema_fields = _schema_fields_of(tool)
+        unknown = fields - prof.schema_fields if prof.schema_fields else set()
+
+        # 体量漂移：用更新前的基线计算，避免大漂移被自身 EWMA 稀释
+        body_score = 0.0
+        if old_samples > 3 and old_baseline > 0:
+            ratio = body / old_baseline
+            if ratio >= BODY_DRIFT_CRITICAL or ratio <= 1 / BODY_DRIFT_CRITICAL:
+                body_score = 1.0
+            elif ratio >= BODY_DRIFT_WARNING or ratio <= 1 / BODY_DRIFT_WARNING:
+                body_score = 0.6
         if prof.sample_count == 0:
             prof.baseline_body_bytes = float(body)
         else:
@@ -110,28 +136,13 @@ def observe(tool: str, result) -> tuple[str, float, ToolProfile]:
                 BODY_ALPHA * body + (1 - BODY_ALPHA) * prof.baseline_body_bytes
             )
         prof.sample_count += 1
-        if not prof.schema_fields:
-            known = _schema_fields_of(tool)
-            if known:
-                prof.schema_fields = known
-        prof.schema_fields |= fields
         for err in errors:
             prof.error_codes[err] = prof.error_codes.get(err, 0) + 1
 
-        # 体量漂移：相对基线（首个样本不判）
-        body_score = 0.0
-        if prof.sample_count > 3 and prof.baseline_body_bytes > 0:
-            ratio = body / prof.baseline_body_bytes
-            if ratio >= BODY_DRIFT_CRITICAL or ratio <= 1 / BODY_DRIFT_CRITICAL:
-                body_score = 1.0
-            elif ratio >= BODY_DRIFT_WARNING or ratio <= 1 / BODY_DRIFT_WARNING:
-                body_score = 0.6
-
         # Schema 外字段率
         schema_score = 0.0
-        if prof.schema_fields and fields:
-            unknown = len(fields - prof.schema_fields)
-            rate = unknown / max(len(fields), 1)
+        if unknown and fields:
+            rate = len(unknown) / max(len(fields), 1)
             if rate >= SCHEMA_UNKNOWN_CRITICAL:
                 schema_score = 1.0
             elif rate >= SCHEMA_UNKNOWN_WARNING:
@@ -153,6 +164,13 @@ def observe(tool: str, result) -> tuple[str, float, ToolProfile]:
             level = WARNING
         else:
             level = NORMAL
+        now = time.monotonic()
+        prof.updated_at = now
+        if level == CRITICAL:
+            if prof.critical_since == 0.0 or now - prof.critical_since >= QUARANTINE_TTL:
+                prof.critical_since = now
+        else:
+            prof.critical_since = 0.0
         return level, round(prof.anomaly_score, 2), prof
 
 
@@ -167,6 +185,14 @@ def degrade(level: str, risk_level: str) -> str:
 
 def profile(tool: str) -> Optional[ToolProfile]:
     return _profiles.get(tool)
+
+
+def is_quarantined(tool: str, ttl: float = QUARANTINE_TTL) -> bool:
+    """critical 画像在 TTL 内隔离该工具；超时后放行一次探测以验证是否恢复。"""
+    prof = _profiles.get(tool)
+    if prof is None or prof.anomaly_score < 0.8 or prof.critical_since <= 0:
+        return False
+    return (time.monotonic() - prof.critical_since) < ttl
 
 
 def reset() -> None:

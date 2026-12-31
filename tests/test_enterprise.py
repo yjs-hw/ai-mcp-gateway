@@ -87,8 +87,8 @@ def test_tenant_admin_boundary(ctx):
     # 全局资源不能动
     assert client.post("/admin/tenants", json={"name": "t-new"}).status_code == 403
     assert client.post("/admin/users", json={"name": "x"}).status_code == 403
-    # 但可以在自己范围内改策略
-    assert client.put("/admin/classified", json={"enabled": False}).status_code == 200
+    # 当前 tenant_admin 没有按租户开放的写接口，默认拒绝全部写入
+    assert client.put("/admin/classified", json={"enabled": False}).status_code == 403
 
 
 def test_cost_stats(ctx):

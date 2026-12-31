@@ -7,18 +7,23 @@ v1.4 起默认内置的是**真实工具**：计算器、系统时间、公开 R
 """
 import ast
 import asyncio
+import contextvars
 import difflib
+import logging
 import math
 import operator
 import random
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-import httpx
 from defusedxml import ElementTree as SafeET
 
 from gateway.config import settings
+
+logger = logging.getLogger(__name__)
+_TOOL_TENANT: contextvars.ContextVar[str] = contextvars.ContextVar("tool_exec_tenant", default="")
 
 # 真实新闻源（固定白名单，防 SSRF；可按需扩展稳定源）
 _NEWS_FEEDS: list[tuple[str, str]] = [
@@ -49,10 +54,27 @@ class ToolExecutor:
     async def execute(self, name: str, params: dict) -> dict:
         handler = self._handlers.get(name)
         if handler is not None:
-            return await handler(params)
+            try:
+                return await handler(params)
+            except (ValueError, TypeError) as exc:
+                return {"error": f"参数不合法：{exc}"}
+            except Exception:  # noqa: BLE001
+                logger.exception("tool handler failed: %s", name)
+                return {"error": "工具执行失败"}
         # 外部 MCP 工具：按路由与 transport 转发（工具级策略已在调用前判定）
-        from gateway.mcp.client import call_remote, call_stdio, route_of
+        from gateway.mcp.client import (
+            call_remote,
+            call_stdio,
+            refresh_routes_if_stale,
+            route_of,
+        )
 
+        try:
+            import asyncio as _asyncio
+
+            await _asyncio.to_thread(refresh_routes_if_stale)
+        except Exception:  # noqa: BLE001 - 同步失败沿用本进程已有路由
+            pass
         route = route_of(name)
         if route is not None:
             if route.transport == "stdio":
@@ -148,7 +170,9 @@ class ToolExecutor:
         results: list[dict] = []
         sources_ok: list[str] = []
         # 固定白名单源且不跟随重定向：RSS 源若被劫持返回 302，也不能把网关带向内网
-        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+        from gateway.security.pinned_http import pinned_async_client
+
+        async with pinned_async_client(timeout=8, follow_redirects=False) as client:
             for name, url in _NEWS_FEEDS:  # 固定白名单源，防 SSRF
                 try:
                     resp = await client.get(url)
@@ -195,9 +219,15 @@ class ToolExecutor:
     @staticmethod
     def _workspace_root() -> Path:
         raw = str(getattr(settings, "personal_workspace_dir", "workspace") or "workspace")
-        root = Path(raw)
-        if not root.is_absolute():
-            root = Path(__file__).resolve().parents[2] / root
+        base = Path(raw)
+        if not base.is_absolute():
+            base = Path(__file__).resolve().parents[2] / base
+        tenant_id = _TOOL_TENANT.get()
+        if tenant_id:
+            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(tenant_id))[:64] or "tenant"
+            root = base / "tenants" / safe
+        else:
+            root = base
         root.mkdir(parents=True, exist_ok=True)
         return root.resolve()
 
@@ -209,6 +239,17 @@ class ToolExecutor:
         if target != root and root not in target.parents:
             raise ValueError("路径越界：只允许访问个人工作区（workspace/）内的文件")
         return root, target
+
+    @staticmethod
+    def _contained(root: Path, p: Path) -> Optional[Path]:
+        """解析真实路径并确认仍在工作区根目录内（防工作区内符号链接越界）。"""
+        try:
+            resolved = p.resolve()
+        except OSError:
+            return None
+        if resolved != root and root not in resolved.parents:
+            return None
+        return resolved
 
     @staticmethod
     def _rel(root: Path, target: Path) -> str:
@@ -230,15 +271,18 @@ class ToolExecutor:
             }], "count": 1, "truncated": False}
         entries: list[dict] = []
         for p in sorted(target.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
+            real = cls._contained(root, p)
+            if real is None:
+                continue
             try:
-                st = p.stat()
+                st = real.stat()
             except OSError:
                 continue
             entries.append({
-                "path": cls._rel(root, p),
+                "path": cls._rel(root, real),
                 "name": p.name,
-                "type": "dir" if p.is_dir() else "file",
-                "size": None if p.is_dir() else st.st_size,
+                "type": "dir" if real.is_dir() else "file",
+                "size": None if real.is_dir() else st.st_size,
             })
         return {
             "root": str(root), "path": cls._rel(root, target),
@@ -318,19 +362,22 @@ class ToolExecutor:
             if scanned >= max_scan:
                 truncated = True
                 break
-            if any(part.startswith(".") for part in p.relative_to(root).parts):
+            real = cls._contained(root, p)
+            if real is None:
                 continue
-            if p.stat().st_size > 1_000_000:
+            if any(part.startswith(".") for part in real.relative_to(root).parts):
                 continue
             try:
-                lines = p.read_text(encoding="utf-8").splitlines()
+                if real.stat().st_size > 1_000_000:
+                    continue
+                lines = real.read_text(encoding="utf-8").splitlines()
             except (UnicodeDecodeError, OSError):
                 continue
             scanned += 1
             for no, line in enumerate(lines, 1):
                 if query.casefold() in line.casefold():
                     matches.append({
-                        "path": cls._rel(root, p),
+                        "path": cls._rel(root, real),
                         "line": no,
                         "snippet": line.strip()[:240],
                     })
@@ -349,11 +396,17 @@ class ToolExecutor:
 executor = ToolExecutor()
 
 
-async def execute_tool(name: str, params: dict) -> dict:
-    return await executor.execute(name, params)
+async def execute_tool(name: str, params: dict, tenant_id: str = "") -> dict:
+    token = _TOOL_TENANT.set(str(tenant_id or ""))
+    try:
+        return await executor.execute(name, params)
+    finally:
+        _TOOL_TENANT.reset(token)
 
 
-async def preview_tool_change(name: str, action: str, params: dict) -> Optional[dict]:
+async def preview_tool_change(
+    name: str, action: str, params: dict, tenant_id: str = ""
+) -> Optional[dict]:
     """为审批卡生成真实 before/after 预览；无法确认时返回 None（不伪造 diff）。
 
     目前本地 write_text_file 能从工作区现有文件真实计算 unified diff；
@@ -361,6 +414,14 @@ async def preview_tool_change(name: str, action: str, params: dict) -> Optional[
     """
     if name != "write_text_file":
         return None
+    token = _TOOL_TENANT.set(str(tenant_id or ""))
+    try:
+        return _preview_tool_change_impl(action, params)
+    finally:
+        _TOOL_TENANT.reset(token)
+
+
+def _preview_tool_change_impl(action: str, params: dict) -> Optional[dict]:
     try:
         content = params.get("content")
         if not isinstance(content, str):

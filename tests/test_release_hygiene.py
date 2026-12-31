@@ -57,6 +57,6 @@ def test_defaults_and_public_version():
     from gateway import __version__
 
     assert Settings.model_fields["gateway_host"].default == "127.0.0.1"
-    assert __version__ == "0.2.0-alpha"
+    assert __version__ == "0.3.0-alpha"
     assert SERVER_INFO["version"] == __version__
     assert re.fullmatch(r"\d+\.\d+\.\d+-alpha", __version__)

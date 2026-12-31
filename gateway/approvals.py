@@ -34,11 +34,13 @@ def create_ticket(
     params: dict,
     request_id: str,
     required: int = 2,
+    tenant_id: str = "",
 ) -> ApprovalTicket:
     ticket = ApprovalTicket(
         id=uuid.uuid4().hex,
         tool_name=tool_name,
         action=action,
+        tenant_id=tenant_id or "",
         params_hash=params_hash(params),
         request_id=request_id,
         status="pending",
@@ -109,7 +111,13 @@ def reject(db: Session, ticket_id: str, approver: str, note: str = "") -> Approv
 
 
 def assert_approved(
-    db: Session, ticket_id: Optional[str], *, tool_name: str, action: str, params: dict
+    db: Session,
+    ticket_id: Optional[str],
+    *,
+    tool_name: str,
+    action: str,
+    params: dict,
+    tenant_id: Optional[str] = None,
 ) -> ApprovalTicket:
     """确认调用前校验：工单存在、未过期、已双人批准、且与本次调用一致。"""
     if not ticket_id:
@@ -121,6 +129,10 @@ def assert_approved(
         raise GatewayError("复核工单已过期，请重新发起调用", 410, "approval_expired")
     if ticket.tool_name != tool_name:
         raise GatewayError("复核工单与本次调用的工具不一致", 403, "approval_mismatch")
+    if (ticket.action or "") != (action or ""):
+        raise GatewayError("复核工单与本次调用的动作不一致", 403, "approval_mismatch")
+    if tenant_id is not None and str(ticket.tenant_id or "") != str(tenant_id):
+        raise GatewayError("复核工单不属于当前租户", 403, "approval_mismatch")
     if ticket.status != "approved":
         done = len(_load(ticket))
         need = max(0, ticket.required - done)
@@ -131,6 +143,26 @@ def assert_approved(
         )
     if ticket.params_hash != params_hash(params):
         raise GatewayError("复核内容与本次调用的参数不一致", 403, "approval_mismatch")
+    if ticket.used_at is not None:
+        raise GatewayError("复核工单已被使用，不能重复执行", 409, "approval_consumed")
+    # 一次性消费：条件 UPDATE 原子核销，避免并发确认请求重复使用同一工单。
+    from sqlalchemy import update
+
+    now = datetime.utcnow()
+    result = db.execute(
+        update(ApprovalTicket)
+        .where(
+            ApprovalTicket.id == ticket.id,
+            ApprovalTicket.status == "approved",
+            ApprovalTicket.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise GatewayError("复核工单已被使用，不能重复执行", 409, "approval_consumed")
+    db.commit()
+    db.refresh(ticket)
     return ticket
 
 
@@ -144,9 +176,11 @@ def serialize(ticket: ApprovalTicket) -> dict:
         "tool_name": ticket.tool_name,
         "action": ticket.action,
         "status": ticket.status,
+        "tenant_id": ticket.tenant_id or "",
         "required": ticket.required,
         "approvals": _load(ticket),
         "request_id": ticket.request_id,
         "created_at": ticket.created_at.isoformat() if ticket.created_at else None,
         "expires_at": ticket.expires_at.isoformat() if ticket.expires_at else None,
+        "used_at": ticket.used_at.isoformat() if ticket.used_at else None,
     }

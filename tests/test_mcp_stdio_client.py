@@ -230,7 +230,7 @@ def test_stdio_register_sync_low_risk_and_metadata(ctx):
 # env / args / cwd 传递与 PATH / .cmd 解析
 # ----------------------------------------------------------------------
 def test_stdio_forwards_env_args_and_cwd(ctx, monkeypatch):
-    monkeypatch.setenv("STDIO_INHERITED_MARKER", "inherited-ok")
+    monkeypatch.setenv("STDIO_INHERITED_MARKER", "inherited-ok")  # 安全修复后不应被隐式继承
     work = ctx.tmp_path / "work"
     work.mkdir()
     r = _register(
@@ -246,7 +246,8 @@ def test_stdio_forwards_env_args_and_cwd(ctx, monkeypatch):
     result = resp.json()["result"]
     assert result["cwd"] == str(work.resolve())
     assert result["marker"] == "env-marker-456"
-    assert result["inherited"] == "inherited-ok"
+    # stdio 子进程默认只继承白名单环境变量，宿主环境需显式配置才可见
+    assert result["inherited"] == ""
     assert result["arg_marker"] == "arg-marker-123"
     assert result["argv"] == ["--marker", "arg-marker-123"]
 

@@ -157,8 +157,8 @@ def test_initialize_ping_and_notifications_need_no_authentication(db):
     )
     result = init["result"]
     assert init["id"] == 1
-    assert result["protocolVersion"] == "2025-06-18"
-    assert result["serverInfo"] == {"name": "ai-gateway", "version": "0.2.0-alpha"}
+    assert result["protocolVersion"] == "2024-11-05"
+    assert result["serverInfo"] == {"name": "ai-gateway", "version": "0.3.0-alpha"}
     assert result["capabilities"] == {
         "tools": {"listChanged": False},
         "resources": {"listChanged": False},
@@ -205,10 +205,9 @@ def test_tool_schema_shape_annotations_and_output_schema():
     valid = mcp_server._tool_schema(_stub_tool())
     assert valid["name"] == "echo_tool"
     assert valid["description"] == "回显文本"
-    assert valid["inputSchema"] == {
-        "properties": {"text": {"type": "string"}},
-        "type": "object",
-    }
+    assert valid["inputSchema"]["type"] == "object"
+    assert valid["inputSchema"]["properties"]["text"] == {"type": "string"}
+    assert set(valid["inputSchema"]["properties"]) == {"text", "action", "confirm_token"}
     assert valid["annotations"] == {
         "title": "echo_tool",
         "readOnlyHint": True,
@@ -221,7 +220,8 @@ def test_tool_schema_shape_annotations_and_output_schema():
     high = mcp_server._tool_schema(
         _stub_tool(input_schema="not-json", risk_level="high", server="remote")
     )
-    assert high["inputSchema"] == {"type": "object", "properties": {}}
+    assert high["inputSchema"]["type"] == "object"
+    assert set(high["inputSchema"]["properties"]) == {"action", "confirm_token"}
     assert high["annotations"] == {
         "title": "echo_tool",
         "readOnlyHint": False,
@@ -233,7 +233,8 @@ def test_tool_schema_shape_annotations_and_output_schema():
     non_dict = mcp_server._tool_schema(
         _stub_tool(input_schema="[]", risk_level=None, server="")
     )
-    assert non_dict["inputSchema"] == {"type": "object", "properties": {}}
+    assert non_dict["inputSchema"]["type"] == "object"
+    assert set(non_dict["inputSchema"]["properties"]) == {"action", "confirm_token"}
     assert non_dict["annotations"]["readOnlyHint"] is True
     assert non_dict["annotations"]["openWorldHint"] is False
 
@@ -275,7 +276,8 @@ def test_tools_list_authenticates_and_hides_disabled_and_demo(db, fake_auth):
     assert fake_auth == [("tenant", "sk-tenant", "app-key")]
     echo, delete = tools
     assert echo["inputSchema"]["type"] == "object"
-    assert echo["inputSchema"]["properties"] == {"text": {"type": "string"}}
+    assert echo["inputSchema"]["properties"]["text"] == {"type": "string"}
+    assert set(echo["inputSchema"]["properties"]) == {"text", "action", "confirm_token"}
     assert echo["annotations"] == {
         "title": "echo_tool",
         "readOnlyHint": True,
@@ -492,7 +494,7 @@ def test_tools_call_authorization_missing_name_and_method_errors(db, fake_auth, 
     assert internal == {
         "jsonrpc": "2.0",
         "id": 3,
-        "error": {"code": -32603, "message": "Internal error: boom"},
+        "error": {"code": -32603, "message": "Internal error"},
     }
 
 

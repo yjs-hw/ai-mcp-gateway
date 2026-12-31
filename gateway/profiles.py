@@ -25,6 +25,9 @@ from gateway.config import settings
 from gateway.models import AuditLog, ProfileSnapshot, SystemSetting
 
 PROFILE_KEY = "target_profile"
+PROFILE_RUNTIME_KEY = "profile_runtime_snapshot"
+_runtime_version: str = ""
+_last_runtime_sync: float = 0.0
 
 # 可展示的 AI 原生/治理能力（key -> 中文名）
 FEATURES: list[tuple[str, str]] = [
@@ -297,6 +300,74 @@ def feature_matrix() -> dict:
     return {"profiles": codes, "names": {c: PROFILES[c]["name"] for c in codes}, "rows": rows}
 
 
+def _persist_runtime_snapshot(db: Session, code: str, snapshot: dict, version: str) -> None:
+    """把生效中的运行时设置快照写入共享库，供其它 worker 拉取。"""
+    row = db.get(SystemSetting, PROFILE_RUNTIME_KEY)
+    payload = json.dumps(
+        {"version": version, "code": code, "settings": snapshot},
+        ensure_ascii=False,
+    )
+    if row is None:
+        db.add(SystemSetting(key=PROFILE_RUNTIME_KEY, value=payload))
+    else:
+        row.value = payload
+
+
+def refresh_runtime_settings(db: Optional[Session] = None, force: bool = False) -> bool:
+    """多 worker 配置同步：读取共享库中的最新模式快照并应用到本进程 settings。
+
+    默认 1 秒节流，可在启动、中间件或管理操作后调用；无快照/版本未变化时零成本。
+    """
+    global _runtime_version, _last_runtime_sync
+    import time as _time
+
+    now = _time.monotonic()
+    if not force and now - _last_runtime_sync < 1.0:
+        return False
+    owned = db is None
+    if owned:
+        from gateway.database import SessionLocal
+
+        db = SessionLocal()
+    try:
+        row = db.get(SystemSetting, PROFILE_RUNTIME_KEY)
+        if row is None or not row.value:
+            return False
+        try:
+            data = json.loads(row.value)
+        except Exception:  # noqa: BLE001
+            return False
+        version = str(data.get("version") or "")
+        if not version or version == _runtime_version:
+            return False
+        snapshot = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+        for key, value in snapshot.items():
+            if hasattr(settings, key):
+                setattr(settings, key, value)
+        code = str(data.get("code") or "")
+        if code in PROFILES:
+            settings.target_profile = code
+        _runtime_version = version
+        _last_runtime_sync = now
+        return True
+    finally:
+        _last_runtime_sync = now
+        if owned:
+            db.close()
+
+
+def _get_runtime_version_from_db(db: Optional[Session]) -> str:
+    if db is None:
+        return ""
+    try:
+        row = db.get(SystemSetting, PROFILE_RUNTIME_KEY)
+        if row and row.value:
+            return str(json.loads(row.value).get("version") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def _apply_settings(code: str) -> dict:
     defaults = PROFILES[code]["defaults"]
     before = {}
@@ -372,6 +443,7 @@ def apply_profile(
     else:
         row.value = code
     try:
+        _persist_runtime_snapshot(db, code, after_settings, rollback_id)
         db.add(ProfileSnapshot(
             rollback_id=rollback_id,
             action="apply",
@@ -398,6 +470,8 @@ def apply_profile(
         for k, v in before_settings.items():
             setattr(settings, k, v)
         settings.target_profile = before_code
+        _runtime_version_restore = _get_runtime_version_from_db(db)
+        globals()["_runtime_version"] = _runtime_version_restore
         if before_classified is not None:
             try:
                 classified.set_enabled(db, before_classified)
@@ -405,6 +479,8 @@ def apply_profile(
                 pass
         raise
 
+    globals()["_runtime_version"] = rollback_id
+    globals()["_last_runtime_sync"] = __import__("time").monotonic()
     return {
         "profile": profile_payload(code, db),
         "previous": before_code,
@@ -537,6 +613,7 @@ def rollback_profile(db: Session, rollback_id: str, actor: str = "") -> dict:
     except Exception:  # noqa: BLE001
         pass
     try:
+        _persist_runtime_snapshot(db, target_code, restored_settings, new_id)
         db.add(ProfileSnapshot(
             rollback_id=new_id,
             action="rollback",
@@ -562,6 +639,7 @@ def rollback_profile(db: Session, rollback_id: str, actor: str = "") -> dict:
         for k, v in current_settings.items():
             setattr(settings, k, v)
         settings.target_profile = current_code
+        globals()["_runtime_version"] = _get_runtime_version_from_db(db)
         if current_classified is not None:
             try:
                 classified.set_enabled(db, current_classified)
@@ -569,6 +647,8 @@ def rollback_profile(db: Session, rollback_id: str, actor: str = "") -> dict:
                 pass
         raise
 
+    globals()["_runtime_version"] = new_id
+    globals()["_last_runtime_sync"] = __import__("time").monotonic()
     return {
         "ok": True,
         "restored": True,

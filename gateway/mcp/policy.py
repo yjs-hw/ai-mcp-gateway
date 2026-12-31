@@ -4,11 +4,13 @@
 （超限需人工确认）、调用频率。判定结果：allow / deny / human_confirm。
 """
 import json
-from typing import Optional
+import secrets
+from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
 from gateway.config import settings
+from gateway.db_offload import run_db
 from gateway.errors import GatewayError
 from gateway.models import ToolPolicy, ToolRegistry
 from gateway.store import kv_store
@@ -109,6 +111,8 @@ def validate_custom_rule(rule: dict, profile: str, strictness_mode: str) -> tupl
             return False, f"缺少必填字段：{f}"
     if rule["effect"] not in EFFECT_ORDER:
         return False, f"非法处置效果：{rule['effect']}（允许 deny/human_confirm/redact/allow）"
+    if rule["effect"] == "redact":
+        return False, "自定义 redact 处置尚未接入参数脱敏执行链，请改用 human_confirm 或 deny"
 
     # 硬底线触碰：任何要求放行 secrets/audit/security 关闭的规则一律拒绝
     if rule.get("category") in ("secrets", "audit", "security") and rule["effect"] == "allow":
@@ -184,13 +188,17 @@ async def authorize(
     action: str,
     params: dict,
     tenant_id: Optional[str],
+    *,
+    issue_token: bool = True,
+    app_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
 ) -> tuple[str, str, Optional[str]]:
     """执行工具级授权判定，返回 (decision, reason, confirm_token)。
 
     human_confirm 时生成确认 token（存于 kv_store，有效期 settings.tool_confirm_ttl），
     后续通过确认接口携带 token 完成人工放行。
     """
-    policy = get_policy(db, tool, tenant_id)
+    policy = await run_db(db, get_policy, db, tool, tenant_id)
     if policy is None:
         return DENY, "工具未配置授权策略", None
 
@@ -215,27 +223,36 @@ async def authorize(
     if getattr(policy, "require_confirmation", False) and (
         action not in READONLY_ACTIONS or (tool.risk_level or "").lower() == "high"
     ):
-        token = f"cf-{tool.id}-{hash(str(params)) & 0xFFFFFF:x}"
-        await kv_store.set(
-            f"toolconfirm:{token}",
-            json.dumps({"tool": tool.name, "action": action, "params": params}),
-            settings.tool_confirm_ttl,
+        return await _confirm_required(
+            tool, action, params, tenant_id,
+            "该工具动作被策略标记为需要人工确认",
+            issue_token=issue_token, app_id=app_id, agent_id=agent_id,
         )
-        return HUMAN_CONFIRM, "该工具动作被策略标记为需要人工确认", token
+
+    # 自定义规则收紧为 human_confirm：必须真正挂起审批，不能继续落到 allow。
+    if merged["decision"] == HUMAN_CONFIRM:
+        return await _confirm_required(
+            tool, action, params, tenant_id,
+            "命中自定义规则：需要人工确认",
+            issue_token=issue_token, app_id=app_id, agent_id=agent_id,
+        )
+    if merged["decision"] == "redact":
+        # 旧数据可能残留 redact 规则；未实现参数脱敏前 fail-closed，不能静默放行。
+        return DENY, "自定义 redact 规则尚未接入参数脱敏执行链，已 fail-closed 拒绝", None
 
     # 自定义规则直接收紧为 deny 时，立即拦截（不进入金额/频率判定）
     if merged["decision"] == DENY:
         return DENY, "命中自定义收紧规则（deny）", None
 
     amount = params.get("amount", 0) or 0
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        return DENY, "amount 必须为数值", None
     if merged["amount_threshold"] > 0 and amount > merged["amount_threshold"]:
-        token = f"cf-{tool.id}-{abs(hash(str(params))) & 0xFFFFFF:x}"
-        await kv_store.set(
-            f"toolconfirm:{token}",
-            json.dumps({"tool": tool.name, "action": action, "params": params}),
-            settings.tool_confirm_ttl,
+        return await _confirm_required(
+            tool, action, params, tenant_id,
+            f"金额超过阈值（合并后 {merged['amount_threshold']}），需人工确认",
+            issue_token=issue_token, app_id=app_id, agent_id=agent_id,
         )
-        return HUMAN_CONFIRM, f"金额超过阈值（合并后 {merged['amount_threshold']}），需人工确认", token
 
     counter = await kv_store.incr(
         f"toolrate:{tool.name}:{tenant_id or 'global'}", ttl=60
@@ -246,21 +263,127 @@ async def authorize(
     return ALLOW, "", None
 
 
-async def confirm_and_execute(
+def _issue_confirm_token(
+    tool: ToolRegistry, action: str, params: dict, tenant_id: Optional[str]
+) -> str:
+    """高熵随机确认令牌：不再由 tool+params 确定性生成，避免同参数覆盖/被猜测。"""
+    _ = (tool, action, params, tenant_id)
+    return "cf-" + secrets.token_urlsafe(24)
+
+
+async def _confirm_required(
+    tool: ToolRegistry,
+    action: str,
+    params: dict,
+    tenant_id: Optional[str],
+    reason: str,
+    *,
+    issue_token: bool,
+    app_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> tuple[str, str, Optional[str]]:
+    """human_confirm 分支：按需签发 token；复核/重验时可只判定不签发。"""
+    if not issue_token:
+        return HUMAN_CONFIRM, reason, None
+    token = _issue_confirm_token(tool, action, params, tenant_id)
+    await kv_store.set(
+        f"toolconfirm:{token}",
+        json.dumps({
+            "tool": tool.name, "action": action, "params": params,
+            "tenant_id": tenant_id or "",
+            "app_id": app_id or "",
+            "agent_id": agent_id or "",
+        }),
+        settings.tool_confirm_ttl,
+    )
+    return HUMAN_CONFIRM, reason, token
+
+
+def _parse_confirm_payload(
+    raw: Any,
+    tenant_id: Optional[str],
+    *,
+    app_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> tuple[str, str, dict]:
+    """校验并解析确认令牌载荷；跨租户/损坏数据一律 invalid_confirm_token。"""
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token") from None
+    if not isinstance(data, dict):
+        raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token")
+    if tenant_id is not None and str(data.get("tenant_id") or "") != str(tenant_id):
+        raise GatewayError("确认令牌不属于当前租户或已失效", 400, "invalid_confirm_token")
+    bound_app = str(data.get("app_id") or "")
+    bound_agent = str(data.get("agent_id") or "")
+    if app_id is not None and bound_app and bound_app != str(app_id):
+        raise GatewayError("确认令牌不属于当前应用或已失效", 400, "invalid_confirm_token")
+    if agent_id is not None and bound_agent and bound_agent != str(agent_id):
+        raise GatewayError("确认令牌不属于当前智能体或已失效", 400, "invalid_confirm_token")
+    tool_name = str(data.get("tool") or "")
+    action = str(data.get("action") or "")
+    params = data.get("params")
+    if not tool_name or not isinstance(params, dict):
+        raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token")
+    return tool_name, action, params
+
+
+async def peek_confirm_token(
     db: Session,
     token: str,
-) -> tuple[ToolRegistry, str, dict, Optional[str]]:
-    """人工确认：校验 token 后返回待执行的工具调用，若 token 已消费则拒绝。"""
+    tenant_id: Optional[str] = None,
+    *,
+    app_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> tuple[ToolRegistry, str, dict]:
+    """只读校验确认令牌（不消费），供主链路在消费前重跑策略与双人复核。"""
     raw = await kv_store.get(f"toolconfirm:{token}")
-    if not raw:
+    if raw is None:
         raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token")
-    data = json.loads(raw)
-    await kv_store.delete(f"toolconfirm:{token}")
-    tool = (
-        db.query(ToolRegistry)
-        .filter(ToolRegistry.name == data["tool"], ToolRegistry.enabled.is_(True))
-        .first()
+    tool_name, action, params = _parse_confirm_payload(
+        raw, tenant_id, app_id=app_id, agent_id=agent_id
+    )
+    tool = await run_db(
+        db,
+        lambda: db.query(ToolRegistry)
+        .filter(ToolRegistry.name == tool_name, ToolRegistry.enabled.is_(True))
+        .first(),
     )
     if tool is None:
         raise GatewayError("工具不存在或已停用", 404, "tool_not_found")
-    return tool, data["action"], data["params"], token
+    return tool, action, params
+
+
+async def confirm_and_execute(
+    db: Session,
+    token: str,
+    tenant_id: Optional[str] = None,
+    *,
+    app_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> tuple[ToolRegistry, str, dict, Optional[str]]:
+    """人工确认：校验 token 与租户归属后一次性消费，返回待执行的工具调用。"""
+    # 先只读校验租户归属（跨租户请求不消费他人令牌），再原子 GET+DEL。
+    raw = await kv_store.get(f"toolconfirm:{token}")
+    if raw is None:
+        raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token")
+    tool_name, action, params = _parse_confirm_payload(
+        raw, tenant_id, app_id=app_id, agent_id=agent_id
+    )
+    consumed = await kv_store.pop(f"toolconfirm:{token}")
+    if consumed is None:
+        raise GatewayError("确认令牌无效或已过期", 400, "invalid_confirm_token")
+    # 读取与 pop 之间若发生异常替换，以真正被消费的载荷再校验一次。
+    tool_name, action, params = _parse_confirm_payload(
+        consumed, tenant_id, app_id=app_id, agent_id=agent_id
+    )
+    tool = await run_db(
+        db,
+        lambda: db.query(ToolRegistry)
+        .filter(ToolRegistry.name == tool_name, ToolRegistry.enabled.is_(True))
+        .first(),
+    )
+    if tool is None:
+        raise GatewayError("工具不存在或已停用", 404, "tool_not_found")
+    return tool, action, params, token

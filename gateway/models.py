@@ -115,13 +115,15 @@ class ToolRegistry(Base):
     __tablename__ = "tool_registry"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
-    name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     server: Mapped[str] = mapped_column(String(128), default="local")  # 所属 MCP Server
     # 官方 MCP 工具描述可能超过 255 字符（fetch 约 307、filesystem read_text_file 约 736），
     # 必须完整保存原文才能既展示完整工具说明又让 def_hash 基线稳定。
     description: Mapped[str] = mapped_column(Text, default="")
     input_schema: Mapped[str] = mapped_column(Text, default="{}")  # JSON：参数 Schema
     risk_level: Mapped[str] = mapped_column(String(8), default="low")  # low/medium/high
+    # /mcp tools/call 未显式传 action 时使用的默认动作（内置工具由种子/策略写入）
+    default_action: Mapped[str] = mapped_column(String(32), default="")
     cost_per_call: Mapped[float] = mapped_column(Float, default=0.0)  # 元/次
     # 涉密控制：该工具最多可处理的数据密级（public/internal/secret/confidential）
     max_level: Mapped[str] = mapped_column(String(16), default="public")
@@ -129,6 +131,8 @@ class ToolRegistry(Base):
     # 描述钉死（desc_pinning）：注册时对 (name,description,input_schema) 做 SHA-256 基线，
     # 调用前复核；基线被改动即阻断转发，防 Deadbugz 调用计数门控投毒。
     def_hash: Mapped[str] = mapped_column(String(64), nullable=True)
+    # 外部 MCP 工具的远端原名：多副本/重启恢复路由时不能靠猜本地名反推
+    remote_name: Mapped[str] = mapped_column(String(128), nullable=True)
     # 是否返回 task handle（异步工具）：True 时调用方拿到 taskId，按任务生命周期计费/治理
     returns_task_handle: Mapped[bool] = mapped_column(Boolean, default=False)
     # v1.4：演示/示例工具标记（query_stock/create_order 等本地桩）。个人工作台默认隐藏。
@@ -376,6 +380,8 @@ class ApprovalTicket(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     tool_name: Mapped[str] = mapped_column(String(64), index=True)
     action: Mapped[str] = mapped_column(String(32), default="")
+    # 工单归属租户：确认时必须与当前调用租户一致，防止跨租户借用复核工单
+    tenant_id: Mapped[str] = mapped_column(String(32), default="", index=True)
     params_hash: Mapped[str] = mapped_column(String(64), default="")
     request_id: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/approved/rejected
@@ -384,6 +390,7 @@ class ApprovalTicket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    used_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)  # 一次性消费时间
 
 
 class UserSession(Base):

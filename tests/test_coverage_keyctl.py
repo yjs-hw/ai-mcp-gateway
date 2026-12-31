@@ -245,25 +245,20 @@ def test_rotate_dry_run_then_apply_reencrypts_with_new_master_key(
     assert rc == 0
     captured = capsys.readouterr()
     out = json.loads(captured.out)
-    rotation = out["rotation"]
+    assert out["mode"] == "dry-run"
+    assert out["rotation"] is None
     rekey = out["rekey"]
-    assert rotation["old_key_id"] == old_kid
-    assert rotation["new_key_id"] != old_kid
-    assert rotation["key_file"] == str(file_key_env)
-    assert rotation["history_file"] == str(history_file)
     assert rekey["applied"] is False
     assert rekey["errors"] == []
     assert rekey["updated"] == 2
-    assert "dry-run only" in captured.err
+    assert captured.err == ""
 
-    rotated_key_text = file_key_env.read_text(encoding="utf-8").strip()
-    assert rotated_key_text != old_key_text
-    history_lines = history_file.read_text(encoding="utf-8").splitlines()
-    assert old_key_text in history_lines
-    assert crypto.key_status()["current_key_id"] == rotation["new_key_id"]
-    assert old_kid in crypto.key_status()["available_key_ids"]
+    # 真 dry-run：主密钥文件、历史文件、数据库都不得被修改
+    assert file_key_env.read_text(encoding="utf-8").strip() == old_key_text
+    assert not history_file.exists()
+    assert crypto.key_status()["current_key_id"] == old_kid
 
-    # dry-run 不写库：密文和明文保持原样；旧密文仍可凭历史密钥解密
+    # dry-run 不写库：密文和明文保持原样
     db = Session()
     db.expire_all()
     tenant = db.query(Tenant).filter_by(name="t-rot").one()
@@ -279,15 +274,17 @@ def test_rotate_dry_run_then_apply_reencrypts_with_new_master_key(
     out2 = json.loads(captured.out)
     rotation2 = out2["rotation"]
     rekey2 = out2["rekey"]
-    assert rotation2["old_key_id"] == rotation["new_key_id"]
-    assert rotation2["new_key_id"] != rotation["new_key_id"]
+    assert out2["mode"] == "apply"
+    assert rotation2["old_key_id"] == old_kid
+    assert rotation2["new_key_id"] != old_kid
     assert rekey2["applied"] is True
     assert rekey2["errors"] == []
     assert rekey2["updated"] == 2
     assert captured.err == ""
     history_lines = history_file.read_text(encoding="utf-8").splitlines()
     assert old_key_text in history_lines
-    assert rotated_key_text in history_lines
+    assert file_key_env.read_text(encoding="utf-8").strip() != old_key_text
+    assert crypto.key_status()["current_key_id"] == rotation2["new_key_id"]
 
     db = Session()
     db.expire_all()
@@ -319,7 +316,8 @@ def test_rekey_reports_undecryptable_ciphertext_and_returns_one(
 
     assert rc == 1
     out = json.loads(capsys.readouterr().out)
-    assert out["applied"] is True
+    assert out["applied"] is False
+    assert out["rolled_back"] is True
     assert len(out["errors"]) == 1
     assert "tenants.api_key" in out["errors"][0]
     assert "未知密钥版本" in out["errors"][0]
@@ -329,16 +327,17 @@ def test_rekey_reports_undecryptable_ciphertext_and_returns_one(
     corrupt = db.query(Tenant).filter_by(name="t-corrupt").one()
     assert corrupt.api_key == "enc:v2:deadbeef:AAAA"
     ok = db.query(Tenant).filter_by(name="t-ok").one()
-    assert crypto.is_v2(ok.api_key)
-    assert crypto.decrypt_token(ok.api_key) == "plain-ok-key"
+    # 有失败字段时整批回滚：原本可迁移的明文行也不得被部分提交
+    assert ok.api_key == "plain-ok-key"
     db.close()
 
 
-def test_rotate_with_corrupt_ciphertext_still_rotates_but_returns_one(
+def test_rotate_with_corrupt_ciphertext_aborts_before_rotating(
     temp_db, file_key_env, capsys
 ):
     Session = temp_db
     old_kid = crypto.key_status()["current_key_id"]
+    old_key_text = file_key_env.read_text(encoding="utf-8").strip()
     db = Session()
     db.add_all(
         [
@@ -355,19 +354,19 @@ def test_rotate_with_corrupt_ciphertext_still_rotates_but_returns_one(
     captured = capsys.readouterr()
     out = json.loads(captured.out)
     assert captured.err == ""
-    assert out["rotation"]["old_key_id"] == old_kid
-    assert out["rotation"]["new_key_id"] != old_kid
-    new_kid = out["rotation"]["new_key_id"]
-    assert out["rekey"]["applied"] is True
+    assert out["mode"] == "aborted"
+    assert out["rotation"] is None
+    assert out["rekey"]["applied"] is False
     assert len(out["rekey"]["errors"]) == 1
     assert "tenants.api_key" in out["rekey"]["errors"][0]
+    # 预检发现坏密文时不得更换磁盘主密钥
+    assert file_key_env.read_text(encoding="utf-8").strip() == old_key_text
+    assert crypto.key_status()["current_key_id"] == old_kid
 
     db = Session()
     db.expire_all()
     corrupt = db.query(Tenant).filter_by(name="t-corrupt").one()
     assert corrupt.api_key == "enc:v2:deadbeef:AAAA"
     ok = db.query(Tenant).filter_by(name="t-ok").one()
-    assert crypto.is_v2(ok.api_key)
-    assert ok.api_key.split(":")[2] == new_kid
-    assert crypto.decrypt_token(ok.api_key) == "plain-ok-key"
+    assert ok.api_key == "plain-ok-key"
     db.close()

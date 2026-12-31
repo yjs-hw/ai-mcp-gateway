@@ -154,12 +154,15 @@ def rekey_database(db: Session, apply: bool = False) -> dict:
             "table": model.__tablename__, "field": field,
             "rows": seen, "changed": changed,
         })
-    if apply:
+    rolled_back = False
+    if apply and not errors:
         db.commit()
     else:
         db.rollback()
+        rolled_back = bool(apply and errors)
     return {
-        "applied": bool(apply),
+        "applied": bool(apply and not errors),
+        "rolled_back": rolled_back,
         "updated": updated,
         "skipped": skipped,
         "errors": errors,

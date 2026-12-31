@@ -40,7 +40,13 @@ class ResponseCache:
         # 显式要求缓存，或温度为 0 的确定性请求
         if payload.get("use_cache"):
             return True
-        return float(payload.get("temperature", 1.0) or 0.0) == 0.0
+        raw = payload.get("temperature", 1.0)
+        if raw is None or raw == "":
+            raw = 0.0
+        try:
+            return float(raw) == 0.0
+        except (TypeError, ValueError):
+            return False
 
     async def get(self, key: str) -> Optional[Any]:
         raw = await kv_store.get(key)

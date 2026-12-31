@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from gateway.database import SessionLocal
 from gateway.models import App, ModelChannel, Tenant, ToolPolicy, ToolRegistry
-from gateway.security.crypto import encrypt_token, token_hash
+from gateway.security.crypto import decrypt_token, encrypt_token, token_hash
 
 
 def _seed_tools(db: Session) -> None:
@@ -25,6 +25,7 @@ def _seed_tools(db: Session) -> None:
             server="local",
             description=spec["description"],
             risk_level=spec["risk_level"],
+            default_action=str(spec["policy"].get("allowed_actions", "query")).split(",")[0].strip(),
             cost_per_call=spec.get("cost_per_call", 0.0),
             is_demo=False,
             input_schema=json.dumps(spec["schema"], ensure_ascii=False),
@@ -81,6 +82,8 @@ def seed_default() -> None:
                     capabilities="chat",
                     base_url="https://api.deepseek.com",
                     api_key="REPLACE_WITH_REAL_KEY",
+                    is_demo=True,
+                    enabled=False,
                     weight=10,
                     cost_input=0.001,
                     cost_output=0.002,
@@ -94,6 +97,8 @@ def seed_default() -> None:
                     capabilities="chat",
                     base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
                     api_key="REPLACE_WITH_REAL_KEY",
+                    is_demo=True,
+                    enabled=False,
                     weight=8,
                     cost_input=0.0008,
                     cost_output=0.002,
@@ -107,6 +112,8 @@ def seed_default() -> None:
                     capabilities="chat",
                     base_url="https://qianfan.baidubce.com/v2",
                     api_key="REPLACE_WITH_REAL_KEY",
+                    is_demo=True,
+                    enabled=False,
                     weight=6,
                     cost_input=0.012,
                     cost_output=0.012,
@@ -115,6 +122,16 @@ def seed_default() -> None:
                 ),
             ]
             db.add_all(samples)
+
+        # 历史库/并发种子兜底：任何仍为占位 Key 的通道都不得参与真实路由。
+        for ch in db.query(ModelChannel).all():
+            try:
+                raw_key = str(decrypt_token(ch.api_key or "") or "")
+            except Exception:  # noqa: BLE001
+                continue
+            if "REPLACE_WITH_REAL_KEY" in raw_key.upper():
+                ch.enabled = False
+                ch.is_demo = True
 
         # v1.4：不再自动创建「演示 Agent」。真实个人工作台不需要演示数据；
         # 旧库里的历史演示 Agent 保留，管理员可在「智能体」页自行删除/停用。

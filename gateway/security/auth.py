@@ -144,12 +144,18 @@ def authenticate_agent(db: Session, agent_key: str):
 
     if agent is None:
         return None, None
-    if (agent.status or "") == "paused":
+    if (agent.status or "").lower() in ("paused", "disabled", "revoked"):
         return None, None
 
-    tenant = None
-    if agent.tenant_id:
-        tenant = db.query(Tenant).filter(Tenant.id == agent.tenant_id).first()
+    # Agent 必须显式归属一个启用中的租户；没有归属/租户停用一律拒绝，
+    # 不能回退到“第一个启用租户”（否则会造成跨租户越权与租户误配）。
+    if not agent.tenant_id:
+        return None, None
+    tenant = (
+        db.query(Tenant)
+        .filter(Tenant.id == agent.tenant_id, Tenant.enabled.is_(True))
+        .first()
+    )
     if tenant is None:
-        tenant = db.query(Tenant).filter(Tenant.enabled.is_(True)).first()
+        return None, None
     return tenant, agent

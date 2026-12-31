@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 import signal
@@ -29,14 +30,16 @@ from sqlalchemy.orm import Session
 
 from gateway.config import settings
 from gateway.errors import GatewayError
-from gateway.models import McpServer, ToolPolicy, ToolRegistry
+from gateway.models import McpServer, SystemSetting, ToolPolicy, ToolRegistry
 from gateway.security.crypto import decrypt_token
 from gateway.security.desc_pinning import compute_def_hash
+
+logger = logging.getLogger(__name__)
 
 # 网关作为 MCP 客户端时声明支持的协议版本（与服务端协商一致）
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
-CLIENT_INFO = {"name": "ai-gateway", "version": "0.2.0-alpha"}
+CLIENT_INFO = {"name": "ai-gateway", "version": "0.3.0-alpha"}
 
 # stdio 单行响应上限：官方工具描述/schema 可能较大，但必须有界（防内存耗尽）
 _STDIO_STREAM_LIMIT = 8 * 1024 * 1024
@@ -68,6 +71,9 @@ class McpRoute:
 
 # name -> McpRoute
 _ROUTES: dict[str, McpRoute] = {}
+_ROUTES_VERSION: str = ""
+_ROUTES_SYNC_AT: float = 0.0
+_ROUTES_VERSION_KEY = "mcp_routes_version"
 
 
 def route_of(name: str) -> Optional[McpRoute]:
@@ -100,8 +106,16 @@ async def _rpc(url: str, token: str, payload: dict, timeout: float = 10.0) -> di
     # HTTP MCP 与模型通道同等对待：连接前解析目标并阻断回环/私网/云元数据
     _assert_mcp_url_allowed(url)
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        from gateway.security.pinned_http import pinned_async_client
+        from gateway.security.ssrf import SsrfBlocked
+
+        async with pinned_async_client(timeout=timeout, follow_redirects=False) as client:
             resp = await client.post(url, json=payload, headers=_headers(token))
+    except SsrfBlocked as exc:
+        raise GatewayError(
+            "外部 MCP 出站目标被 SSRF 防护拦截（连接期固定解析地址命中黑名单）",
+            403, "ssrf_blocked",
+        ) from exc
     except httpx.HTTPError as exc:
         # 不把底层 URL/网络细节（可能含查询参数或内网地址）回显给调用方
         raise GatewayError("外部 MCP 网络请求失败", 502, "mcp_upstream_unreachable") from exc
@@ -147,11 +161,25 @@ def normalize_call_result(result: Any) -> dict:
 
 
 async def fetch_tools(url: str, token: str = "") -> list[dict]:
-    result = await _rpc(url, token, {
-        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
-    })
-    tools = (result.get("tools") or []) if isinstance(result, dict) else []
-    return [t for t in tools if isinstance(t, dict) and t.get("name")]
+    """拉取完整 tools/list（处理 nextCursor 分页，最多 20 页）。"""
+    out: list[dict] = []
+    cursor: Optional[str] = None
+    seen_cursors: set[str] = set()
+    for page in range(20):
+        params = {"cursor": cursor} if cursor else {}
+        result = await _rpc(url, token, {
+            "jsonrpc": "2.0", "id": 100 + page, "method": "tools/list", "params": params,
+        })
+        tools = (result.get("tools") or []) if isinstance(result, dict) else []
+        out.extend(t for t in tools if isinstance(t, dict) and t.get("name"))
+        next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
+        if not next_cursor:
+            return out
+        cursor = str(next_cursor)
+        if cursor in seen_cursors:
+            raise GatewayError("外部 MCP tools/list 分页游标重复", 502, "mcp_bad_response")
+        seen_cursors.add(cursor)
+    raise GatewayError("外部 MCP tools/list 分页超过上限", 502, "mcp_bad_response")
 
 
 async def call_remote(url: str, token: str, name: str, arguments: dict) -> dict:
@@ -274,12 +302,28 @@ async def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
         pass
 
 
+_STDIO_ENV_ALLOWLIST = (
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "TZ",
+    "TMPDIR", "TMP", "TEMP",
+    "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT",
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "NODE_PATH", "NPM_CONFIG_PREFIX",
+)
+
+
+def _minimal_stdio_env() -> dict[str, str]:
+    """最小环境变量白名单：启动第三方 MCP 子进程时不继承宿主敏感配置。"""
+    return {k: os.environ[k] for k in _STDIO_ENV_ALLOWLIST if k in os.environ}
+
+
 class _StdioSession:
     """一次 stdio MCP 会话：启动子进程、握手、收发 JSON-RPC、清理。
 
     安全约束：
     - 只用 create_subprocess_exec（禁止 shell=True）；命令经 PATH/PATHEXT 解析；
-    - env 在继承当前环境基础上合并自定义 env；
+    - env 仅继承最小白名单变量（PATH/HOME/临时目录等）+ 管理员显式配置的 env，
+      不向第三方 MCP 子进程泄漏 ADMIN_MASTER_KEY / 模型 Key / DATABASE_URL 等宿主机密；
     - stderr 由后台任务读取丢弃，不写入日志/异常；
     - 错误信息只包含状态/退出码，不包含 stderr / env / token。
     """
@@ -321,7 +365,7 @@ class _StdioSession:
     async def _start(self) -> None:
         executable = _resolve_stdio_command(self._command)
         cwd = _resolve_stdio_cwd(self._cwd)
-        env = dict(os.environ)
+        env = _minimal_stdio_env()
         env.update(self._env)
         kwargs: dict[str, Any] = {
             "stdin": asyncio.subprocess.PIPE,
@@ -525,9 +569,22 @@ async def fetch_tools_stdio(
     """启动 stdio MCP Server，完成真实握手后返回 tools/list 的原始工具定义。"""
 
     async def _run(session: _StdioSession) -> list[dict]:
-        result = await session.request("tools/list", {})
-        tools = result.get("tools") if isinstance(result, dict) else None
-        return [t for t in (tools or []) if isinstance(t, dict) and t.get("name")]
+        out: list[dict] = []
+        cursor: Optional[str] = None
+        seen_cursors: set[str] = set()
+        for _ in range(20):
+            params = {"cursor": cursor} if cursor else {}
+            result = await session.request("tools/list", params)
+            tools = result.get("tools") if isinstance(result, dict) else None
+            out.extend(t for t in (tools or []) if isinstance(t, dict) and t.get("name"))
+            next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
+            if not next_cursor:
+                return out
+            cursor = str(next_cursor)
+            if cursor in seen_cursors:
+                raise GatewayError("外部 stdio MCP tools/list 分页游标重复", 502, "mcp_bad_response")
+            seen_cursors.add(cursor)
+        raise GatewayError("外部 stdio MCP tools/list 分页超过上限", 502, "mcp_bad_response")
 
     return await _stdio_rpc(command, args, env, cwd, timeout, _run)
 
@@ -646,6 +703,52 @@ class _ToolPlan:
     existing: Optional[ToolRegistry] = None
 
 
+def _mark_routes_changed(db: Session) -> None:
+    """路由表变更后写入共享库版本号，通知其它 worker 在下次调用前刷新。"""
+    global _ROUTES_VERSION, _ROUTES_SYNC_AT
+    import uuid as _uuid
+
+    version = _uuid.uuid4().hex
+    row = db.get(SystemSetting, _ROUTES_VERSION_KEY)
+    if row is None:
+        db.add(SystemSetting(key=_ROUTES_VERSION_KEY, value=version))
+    else:
+        row.value = version
+    db.commit()
+    _ROUTES_VERSION = version
+    _ROUTES_SYNC_AT = time.monotonic()
+
+
+def refresh_routes_if_stale(
+    db: Optional[Session] = None, force: bool = False, min_interval: float = 1.0
+) -> bool:
+    """多副本路由表同步：共享库版本号变化时重新 load_routes（默认 1s 节流）。"""
+    global _ROUTES_SYNC_AT
+    now = time.monotonic()
+    if not force and now - _ROUTES_SYNC_AT < min_interval:
+        return False
+    owned = db is None
+    if owned:
+        from gateway.database import SessionLocal
+
+        db = SessionLocal()
+    try:
+        row = db.get(SystemSetting, _ROUTES_VERSION_KEY)
+        remote_version = str(row.value) if row is not None else ""
+        if not force and remote_version == _ROUTES_VERSION:
+            _ROUTES_SYNC_AT = now
+            return False
+        load_routes(db)
+        _ROUTES_SYNC_AT = now
+        return True
+    except Exception:  # noqa: BLE001 - 同步失败保留本进程旧路由，不阻断主调用
+        _ROUTES_SYNC_AT = now
+        return False
+    finally:
+        if owned:
+            db.close()
+
+
 def _replace_routes(server_id: str, routes: dict[str, McpRoute]) -> None:
     _drop_routes(server_id)
     _ROUTES.update(routes)
@@ -704,13 +807,27 @@ async def sync_server(db: Session, server: McpServer) -> dict:
         seen_remote.add(remote_name)
         remote_tools.append(tool)
 
+    # 空列表保护：远端异常/偶发空结果不能把该服务器下全部工具与策略清空
+    if not remote_tools and server_rows:
+        raise GatewayError(
+            "外部 MCP 返回空工具列表；为保护既有工具与策略，拒绝清空，请确认远端状态后重试",
+            409, "mcp_empty_tool_list",
+        )
+
+    row_by_remote = {
+        row.remote_name: row for row in server_rows.values() if row.remote_name
+    }
     plans: list[_ToolPlan] = []
     reserved: set[str] = set()
     for tool in remote_tools:
         remote_name = str(tool["name"])
         base = f"{prefix}{remote_name}" if prefix else remote_name
         fallback = f"{server.id[:6]}_{base}"
-        existing = server_rows.get(base) or server_rows.get(fallback)
+        existing = (
+            row_by_remote.get(remote_name)
+            or server_rows.get(base)
+            or server_rows.get(fallback)
+        )
         if existing is not None:
             local_name = existing.name
         else:
@@ -831,6 +948,8 @@ async def sync_server(db: Session, server: McpServer) -> dict:
                     description=p.description,
                     input_schema=p.schema_json,
                     risk_level=p.risk,
+                    default_action="query",
+                    remote_name=p.remote_name,
                     def_hash=p.def_hash,
                 )
                 db.add(row)
@@ -852,6 +971,8 @@ async def sync_server(db: Session, server: McpServer) -> dict:
                 row.description = p.description
                 row.input_schema = p.schema_json
                 row.risk_level = p.risk
+                row.default_action = "query"
+                row.remote_name = p.remote_name
                 row.def_hash = p.def_hash
                 if p.risk == "high":
                     # 高风险工具：所有生效策略（含租户专属）都必须人工确认，
@@ -882,6 +1003,10 @@ async def sync_server(db: Session, server: McpServer) -> dict:
         raise
 
     _replace_routes(server.id, new_routes)
+    try:
+        _mark_routes_changed(db)
+    except Exception:  # noqa: BLE001 - 版本广播失败不掩盖同步结果，下次同步会再次写入
+        db.rollback()
     registered = [p.local_name for p in plans]
     return {"server": server.name, "tools": registered, "count": len(registered)}
 
@@ -891,6 +1016,7 @@ def load_routes(db: Session) -> int:
 
     HTTP 路由恢复 url + 解密后的 token；stdio 路由恢复 command/args/解密后的 env/cwd。
     """
+    global _ROUTES_VERSION
     _ROUTES.clear()
     count = 0
 
@@ -923,6 +1049,9 @@ def load_routes(db: Session) -> int:
             # 配置损坏（如 env 无法解密）：不恢复该 Server 路由，fail-closed
             continue
 
+        rows_by_remote = {
+            row.remote_name: row for row in rows if row.remote_name
+        }
         for tool in tools:
             if not isinstance(tool, dict):
                 continue
@@ -930,8 +1059,27 @@ def load_routes(db: Session) -> int:
             if not remote_name:
                 continue
             base = f"{prefix}{remote_name}" if prefix else remote_name
-            row = rows_by_name.get(base) or rows_by_name.get(f"{server.id[:6]}_{base}")
+            row = rows_by_remote.get(remote_name)
+            if row is None:
+                row = rows_by_name.get(base) or rows_by_name.get(f"{server.id[:6]}_{base}")
+            if row is None:
+                # 兼容旧数据（无 remote_name）：匹配冲突回退命名 {sid6}_{n}_{base}
+                sid6 = server.id[:6]
+                candidates = [
+                    r for r in rows
+                    if r.name.startswith(f"{sid6}_") and r.name.endswith(f"_{base}")
+                ]
+                if len(candidates) == 1:
+                    row = candidates[0]
             local_name = row.name if row is not None else base
+            # 绝不覆盖已属于其他 MCP Server 的本地工具名（避免调用 A 实际路由到 B）
+            existing_route = _ROUTES.get(local_name)
+            if existing_route is not None and existing_route.server_id != server.id:
+                logger.error(
+                    "[mcp] 跳过冲突的本地路由名 %s（已属于 server %s，当前 server %s）",
+                    local_name, existing_route.server_id, server.id,
+                )
+                continue
             if transport == "stdio":
                 _ROUTES[local_name] = McpRoute(
                     transport="stdio",
@@ -951,4 +1099,9 @@ def load_routes(db: Session) -> int:
                     token=token,
                 )
             count += 1
+    try:
+        _vrow = db.get(SystemSetting, _ROUTES_VERSION_KEY)
+        _ROUTES_VERSION = str(_vrow.value) if _vrow is not None else ""
+    except Exception:  # noqa: BLE001
+        _ROUTES_VERSION = ""
     return count

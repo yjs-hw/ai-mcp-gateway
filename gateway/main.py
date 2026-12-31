@@ -174,11 +174,16 @@ def on_startup() -> None:
     # ---- 管理员密钥：首次启动自动生成随机密钥（开发/测试模式跳过）----
     try:
         from gateway.security.keygen import ensure_admin_key
-        admin_key, key_generated = ensure_admin_key()
+        _admin_key, key_generated = ensure_admin_key()
         if key_generated:
             print("=" * 60)
-            print("[安全] 已自动生成随机管理员密钥，保存在 admin_key.txt")
-            print("[安全] 管理员 Key：%s（请妥善保管，可在后台轮换）" % admin_key)
+            print("[安全] 已自动生成随机管理员密钥，保存在 admin_key.txt（不在此处显示明文）")
+            print("=" * 60)
+        from gateway.security.keygen import ensure_auditor_key
+        _auditor_key, auditor_generated = ensure_auditor_key()
+        if auditor_generated:
+            print("=" * 60)
+            print("[安全] 已自动生成随机审计员只读密钥，保存在 admin_auditor_key.txt（不在此处显示明文）")
             print("=" * 60)
     except Exception as e:  # noqa: BLE001
         logging.getLogger(__name__).warning("admin key setup skipped: %s", e)
@@ -813,6 +818,13 @@ async def security_headers(request, call_next):
     blocked = _exposure_guard(request)
     if blocked is not None:
         return blocked
+    # 多副本模式同步：节流读取共享库最新 profile 快照并刷新本进程运行时设置
+    try:
+        from gateway.profiles import refresh_runtime_settings
+
+        refresh_runtime_settings()
+    except Exception:  # noqa: BLE001
+        pass
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -854,6 +866,7 @@ if _origins:
 # 全局运行时配置（管理员可在线修改，无需重启）
 from gateway.governance.a2a import get_default_delegation_max, set_default_delegation_max  # noqa: E402
 from gateway.admin.routes import require_admin as _require_admin  # noqa: E402
+from gateway.admin.routes import require_admin_write as _require_admin_write  # noqa: E402
 
 @app.get("/admin/config")
 def get_runtime_config(_actor: dict = Depends(_require_admin)):
@@ -865,7 +878,7 @@ def get_runtime_config(_actor: dict = Depends(_require_admin)):
 @app.post("/admin/config")
 def set_runtime_config(
     body: dict,
-    _actor: dict = Depends(_require_admin),
+    _actor: dict = Depends(_require_admin_write),
 ):
     if "default_delegation_max_amount" in body:
         set_default_delegation_max(float(body["default_delegation_max_amount"]))
@@ -1001,18 +1014,38 @@ def my_add_rule(
         if tool is None:
             from gateway.errors import GatewayError
             raise GatewayError(f"工具 {tool_name} 不存在", 404, "tool_not_found")
+        # 只读写本租户专属策略行；全局策略（tenant_id=None）只读，不能把租户规则
+        # 写进全局行影响其它租户。新建租户策略时复制全局基线的 profile/阈值，保持行为一致。
         policy = (
             db.query(ToolPolicy)
             .filter(
-                (ToolPolicy.tool_id == tool.id)
-                & ((ToolPolicy.tenant_id == tenant.id) | (ToolPolicy.tenant_id.is_(None)))
+                ToolPolicy.tool_id == tool.id,
+                ToolPolicy.tenant_id == tenant.id,
             )
             .first()
         )
         if policy is None:
+            global_policy = (
+                db.query(ToolPolicy)
+                .filter(
+                    ToolPolicy.tool_id == tool.id,
+                    ToolPolicy.tenant_id.is_(None),
+                )
+                .first()
+            )
             policy = ToolPolicy(
-                tool_id=tool.id, tenant_id=tenant.id,
-                policy_profile="standard", custom_rules="[]",
+                tool_id=tool.id,
+                tenant_id=tenant.id,
+                policy_profile=(global_policy.policy_profile if global_policy else "standard"),
+                allowed_actions=(global_policy.allowed_actions if global_policy else "query"),
+                param_rules=(global_policy.param_rules if global_policy else "{}"),
+                amount_threshold=(global_policy.amount_threshold if global_policy else 0.0),
+                rate_limit=(global_policy.rate_limit if global_policy else 60),
+                require_confirmation=bool(
+                    getattr(global_policy, "require_confirmation", False)
+                ) if global_policy else False,
+                strictness_mode="tighten_only",
+                custom_rules="[]",
             )
             db.add(policy)
             db.flush()
@@ -1027,6 +1060,19 @@ def my_add_rule(
         rules.append(rule)
         policy.custom_rules = _j.dumps(rules, ensure_ascii=False)
         db.commit()
+        try:
+            from gateway.security.audit import record_audit
+
+            record_audit(
+                db, request_id=__import__("uuid").uuid4().hex,
+                tenant_id=tenant.id, path="/v1/policy/me/rules", method="POST",
+                status_code=200, tool_name=tool_name,
+                tool_action=str(rule.get("action", "*")), decision="allow",
+                error_message=f"tenant_custom_rule_added total={len(rules)}",
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
         return {"status": "ok", "tool": tool_name, "total_rules": len(rules)}
     finally:
         db.close()

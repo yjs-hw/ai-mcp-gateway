@@ -112,20 +112,24 @@ class Metrics:
             "# TYPE gateway_success_rate gauge",
             f"gateway_success_rate {s['success_rate']}",
         ]
-        for provider, stat in sorted(s["by_provider"].items()):
-            label = f'provider="{provider}"'
+        if s["by_provider"]:
+            # Prometheus 文本格式要求每个 metric 的 HELP/TYPE 只出现一次
             lines += [
                 "# HELP gateway_provider_requests_total 按厂商累计请求数。",
                 "# TYPE gateway_provider_requests_total counter",
-                f"gateway_provider_requests_total{{{label}}} {int(stat['requests'])}",
                 "# HELP gateway_provider_errors_total 按厂商累计失败数。",
                 "# TYPE gateway_provider_errors_total counter",
-                f"gateway_provider_errors_total{{{label}}} {int(stat['errors'])}",
                 "# HELP gateway_provider_tokens_total 按厂商累计 Token 数。",
                 "# TYPE gateway_provider_tokens_total counter",
-                f"gateway_provider_tokens_total{{{label}}} {int(stat['tokens'])}",
                 "# HELP gateway_provider_cost_total 按厂商累计成本（元）。",
                 "# TYPE gateway_provider_cost_total counter",
+            ]
+        for provider, stat in sorted(s["by_provider"].items()):
+            label = f'provider="{provider}"'
+            lines += [
+                f"gateway_provider_requests_total{{{label}}} {int(stat['requests'])}",
+                f"gateway_provider_errors_total{{{label}}} {int(stat['errors'])}",
+                f"gateway_provider_tokens_total{{{label}}} {int(stat['tokens'])}",
                 f"gateway_provider_cost_total{{{label}}} {stat['cost']}",
             ]
         return "\n".join(lines) + "\n"

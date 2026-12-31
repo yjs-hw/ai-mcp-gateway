@@ -151,7 +151,7 @@ def test_register_defaults_duplicate_rejection_and_disabled_lookup(db):
         (
             json.dumps({"required": ["flag"], "properties": {"flag": {"type": "boolean"}}}),
             {"flag": "not-checked"},
-            True,
+            False,
         ),
     ],
 )

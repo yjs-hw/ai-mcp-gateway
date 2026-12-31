@@ -94,9 +94,12 @@ def test_baseline_classified_and_agent(env):
     r = call(client, tenant, "query_tool", headers={"X-Data-Class": "secret"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "classification_denied"
 
-    agent = client.post("/admin/agents", headers=MASTER, json={"name": "eval-agent"}).json()
+    agent = client.post("/admin/agents", headers=MASTER, json={
+        "name": "eval-agent", "tenant_id": tenant["id"],
+    }).json()
     r = call(client, tenant, "query_tool", headers={
         "X-Data-Class": "internal", "X-Agent-Id": agent["agent_id"],
+        "X-Agent-Key": agent["credential"],
     })
     assert r.status_code != 403 or r.json()["error"]["code"] != "agent_clearance_denied"
 

@@ -192,3 +192,24 @@ L1（只从当前进程环境变量读取凭据；真实 Key 不要写入仓库�
 ```
 
 报告默认写入 `docs/live_verify_report.json` 与 `docs/live_verify_report.md`；`--report-dir` 可改，`--keep-run-dir` 会保留临时 run 目录（仅供排查，不在报告中写入路径或密钥）。
+
+---
+
+## 七、2026-12-29 安全加固副本质量基线（L0）
+
+本副本 `ai-mcp-gateway-fixed` 在原 0.2.0-alpha 基线上直接修复了《缺陷登记表》第一批与部分第二批缺陷，详见 `docs/defect_register.md` 与 `docs/security_hardening_fixes.md`。
+
+| 检查 | 结果 |
+|---|---|
+| 全量 L0 离线回归 | **722 passed**（第一批新增 15 项 + 第二轮新增 7 项，原 700 项保持通过） |
+| 总覆盖率 | **78.49%**（8668 / 11043，门槛 75% PASS） |
+| security 覆盖率 | **87.22%**（1692 / 1940，门槛 85% PASS） |
+| mcp 覆盖率 | **81.58%**（1351 / 1656，门槛 80% PASS） |
+| 离线冒烟 | `scripts/smoke_check.py` 通过 |
+| 静态检查 | `ruff check gateway tests scripts` All checks passed |
+| 完整性基线 | 已重新生成，`gateway/security/baseline.json` 与副本一致 |
+| L1 真实验收 | **本轮未重新执行**；原 L1 记录仍只对应上游提交，不适用于本副本新增行为 |
+
+> 第二轮加固已完成：`validate_params` 递归强校验、SSRF 连接期 IP 钉扎（模型/语义缓存/管理探测/HTTP MCP 共用 pinned 传输）、`semantic_inject` 输入/输出主链接线、`handles` 句柄异步生命周期接入 kv_store、profiles 与 MCP 路由表跨 worker 版本刷新。
+>
+> 仍未完全闭环项：① 多副本状态以共享数据库快照/版本作为同步介质，**不是 Redis 全量迁移**（仅句柄在配置 Redis 时跨进程共享）；② async 路由同步 DB 仅在 **MCP 工具治理热路径**（认证、策略、审计、涉密判定、确认令牌、句柄/语义）改为 `run_db` 线程池分流，普通 chat/stream/admin 路由仍直接使用同步 Session，全项目 AsyncSession 迁移未完成。不得写成已通过真实验收。

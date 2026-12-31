@@ -42,7 +42,15 @@ async def check_fingerprint(
     limit = threshold or settings.fingerprint_same_count
     if not settings.fingerprint_enabled or not session_id:
         return True, 1
-    count = await kv_store.incr(_key(session_id, fingerprint), ttl=_FINGERPRINT_TTL)
+    last_key = f"fp:last:{session_id}"
+    last_fp = await kv_store.get(last_key)
+    if last_fp == fingerprint:
+        count = await kv_store.incr(_key(session_id, fingerprint), ttl=_FINGERPRINT_TTL)
+    else:
+        # 只有与上一次调用指纹相同才算“连续”；A→B→A 会从 1 重新计数
+        await kv_store.set(last_key, fingerprint, ttl=_FINGERPRINT_TTL * 2)
+        await kv_store.set(_key(session_id, fingerprint), "1", ttl=_FINGERPRINT_TTL)
+        count = 1
     if count >= limit:
         return False, count
     return True, count

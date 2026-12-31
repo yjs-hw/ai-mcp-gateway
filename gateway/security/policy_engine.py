@@ -123,17 +123,22 @@ def _priority(action: str) -> int:
     return {BLOCK: 3, REDACT: 2, FLAG: 1, ALLOW: 0}.get(action, 0)
 
 
-def redact_text(text: str, mask_fn=None) -> tuple[str, dict]:
+def redact_text(text: str, mask_fn=None, counters: Optional[dict] = None) -> tuple[str, dict]:
     """把文本中的 PII 命中替换为占位符（发送上游），返回 (处理文本, 占位符->掩码映射)。
 
     占位符格式 {PHONE#1}/{IDCARD#1}/...，掩码由 mask_fn 生成；输出侧按映射还原为掩码，
     确保业务侧接收到的内容逻辑完整且敏感原始值不落库、不流转。
+
+    counters 用于同一请求跨多段文本共享计数器，避免不同消息各自生成 {PHONE#1}
+    导致 mask_map 相互覆盖（多消息脱敏还原错位）。
     """
 
     from gateway.security import desensitize
 
     if mask_fn is None:
         mask_fn = desensitize.mask_text
+    if counters is None:
+        counters = {}
 
     placeholder_map: dict[str, str] = {}
     rules = [
@@ -143,11 +148,11 @@ def redact_text(text: str, mask_fn=None) -> tuple[str, dict]:
         ("EMAIL", desensitize.EMAIL_RE),
     ]
     for tag, pattern in rules:
-        counter = {"n": 0}
+        counters.setdefault(tag, 0)
 
-        def _sub(m, tag=tag, counter=counter):
-            counter["n"] += 1
-            ph = f"{{{tag}#{counter['n']}}}"
+        def _sub(m, tag=tag):
+            counters[tag] += 1
+            ph = f"{{{tag}#{counters[tag]}}}"
             placeholder_map[ph] = mask_fn(m.group(0))
             return ph
 

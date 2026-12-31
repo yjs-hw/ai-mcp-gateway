@@ -55,7 +55,7 @@ def test_agent_clearance_enforced(ctx):
     client, _ = ctx
     tenant = client.post("/admin/tenants", headers=MASTER, json={"name": "t-agent"}).json()
     agent = client.post("/admin/agents", headers=MASTER, json={
-        "name": "密级Agent", "capabilities": ["tools"],
+        "name": "密级Agent", "capabilities": ["tools"], "tenant_id": tenant["id"],
     }).json()
     _prepare_tool(client, name="read_doc", risk="low", max_level="confidential")
     client.put("/admin/classified", headers=MASTER, json={"enabled": True, "default_level": "internal"})
@@ -63,7 +63,7 @@ def test_agent_clearance_enforced(ctx):
     # 智能体授权密级 internal，处理 secret 数据 → 403
     r = client.post("/v1/tools/call", headers={
         "X-API-Key": tenant["api_key"], "X-Data-Class": "secret",
-        "X-Agent-Id": agent["agent_id"],
+        "X-Agent-Id": agent["agent_id"], "X-Agent-Key": agent["credential"],
     }, json={"tool": "read_doc", "action": "query", "params": {}})
     assert r.status_code == 403, r.text
     assert r.json()["error"]["code"] == "agent_clearance_denied"
@@ -73,7 +73,7 @@ def test_agent_clearance_enforced(ctx):
                json={"clearance": "confidential"})
     r2 = client.post("/v1/tools/call", headers={
         "X-API-Key": tenant["api_key"], "X-Data-Class": "secret",
-        "X-Agent-Id": agent["agent_id"],
+        "X-Agent-Id": agent["agent_id"], "X-Agent-Key": agent["credential"],
     }, json={"tool": "read_doc", "action": "query", "params": {}})
     assert not (r2.status_code == 403 and r2.json().get("error", {}).get("code") == "agent_clearance_denied"), r2.text
 

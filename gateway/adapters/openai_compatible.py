@@ -46,7 +46,9 @@ class OpenAICompatibleAdapter(BaseAdapter):
             try:
                 assert_url_allowed(url)
             except SsrfBlocked as exc:
-                raise AdapterError(f"出站 SSRF 防护拦截: {exc}", 403) from exc
+                raise AdapterError(
+                    "出站 SSRF 防护拦截: 目标命中内网/回环/链路本地黑名单", 403
+                ) from exc
         body = self._with_model(payload)
         body["stream"] = True
         start = time.perf_counter()
@@ -74,6 +76,8 @@ class OpenAICompatibleAdapter(BaseAdapter):
                     if not line:
                         continue
                     yield {"event": "chunk", "data": line, "ttft_ms": ttft_ms}
+        except SsrfBlocked as exc:
+            raise AdapterError("出站 SSRF 防护拦截: 连接期解析地址命中黑名单", 403) from exc
         except httpx.TimeoutException as exc:
             raise AdapterError(f"上游请求超时: {self.provider}", 504) from exc
         except httpx.HTTPError as exc:

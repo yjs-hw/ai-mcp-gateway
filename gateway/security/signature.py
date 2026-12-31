@@ -44,14 +44,13 @@ async def verify_request(
     if not math.isfinite(ts) or abs(time.time() - ts) > MAX_SKEW_SECONDS:
         raise GatewayError("请求时间戳过期或非法", 401, "timestamp_expired")
 
-    # 2. nonce 防重放
-    nonce_key = f"nonce:{nonce}"
-    if await kv_store.exists(nonce_key):
-        raise GatewayError("请求已提交，请勿重放", 401, "replay_detected")
-    await kv_store.set(nonce_key, "1", NONCE_TTL)
-
-    # 3. 签名比对
+    # 2. 签名比对（先验签，避免未持有密钥的请求抢注/烧掉他人 nonce）
     message = f"{method.upper()}\n{path}\n{timestamp}\n{nonce}\n{body}"
     expected = _sign(secret, message)
     if not hmac.compare_digest(expected, signature):
         raise GatewayError("请求签名校验失败", 401, "bad_signature")
+
+    # 3. 原子占用 nonce 防重放：SET NX 成功才算首次请求
+    nonce_key = f"nonce:{nonce}"
+    if not await kv_store.set_nx(nonce_key, "1", NONCE_TTL):
+        raise GatewayError("请求已提交，请勿重放", 401, "replay_detected")

@@ -47,18 +47,35 @@ def cmd_rekey(args) -> int:
 
 def cmd_rotate(args) -> int:
     init_db()
-    try:
-        rotation = crypto.rotate_master_key_file()
-    except crypto.CryptoError as exc:
-        print(f"rotation refused: {exc}", file=sys.stderr)
-        return 2
     db = SessionLocal()
     try:
-        report = keymgmt.rekey_database(db, apply=args.apply)
-        _print({"rotation": rotation, "rekey": report})
         if not args.apply:
-            print("dry-run only; 主密钥文件已更换但数据库未重加密，请随后用 --apply 再执行一次。",
-                  file=sys.stderr)
+            # 真 dry-run：不生成新主密钥、不改任何密钥文件、不写库。
+            report = keymgmt.rekey_database(db, apply=False)
+            _print({
+                "mode": "dry-run",
+                "rotation": None,
+                "rekey": report,
+                "note": "未更换主密钥文件、未写数据库；实际轮换请加 --apply。",
+            })
+            return 0 if not report.get("errors") else 1
+        # 先预检所有密文可解密，避免“主密钥已换但数据库含无法重加密的坏数据”。
+        preflight = keymgmt.rekey_database(db, apply=False)
+        if preflight.get("errors"):
+            _print({
+                "mode": "aborted",
+                "rotation": None,
+                "rekey": preflight,
+                "note": "存在无法解密的密文，已中止轮换；主密钥文件未改动。",
+            })
+            return 1
+        try:
+            rotation = crypto.rotate_master_key_file()
+        except crypto.CryptoError as exc:
+            print(f"rotation refused: {exc}", file=sys.stderr)
+            return 2
+        report = keymgmt.rekey_database(db, apply=True)
+        _print({"mode": "apply", "rotation": rotation, "rekey": report})
         return 0 if not report.get("errors") else 1
     finally:
         db.close()

@@ -25,9 +25,28 @@ personal_router = APIRouter(prefix="/v1", tags=["personal-workspace"])
 
 
 def _policy_for(db: Session, tool: ToolRegistry, tenant_id: str) -> Optional[ToolPolicy]:
-    rows = db.query(ToolPolicy).filter(ToolPolicy.tool_id == tool.id).all()
-    tenant_rows = [p for p in rows if p.tenant_id == tenant_id]
-    return tenant_rows[0] if tenant_rows else (rows[0] if rows else None)
+    """生效策略：本租户专属优先，其次全局默认（tenant_id=None）；不得取其它租户策略。"""
+    if tenant_id:
+        row = (
+            db.query(ToolPolicy)
+            .filter(
+                ToolPolicy.tool_id == tool.id,
+                ToolPolicy.tenant_id == tenant_id,
+                ToolPolicy.enabled.is_(True),
+            )
+            .first()
+        )
+        if row is not None:
+            return row
+    return (
+        db.query(ToolPolicy)
+        .filter(
+            ToolPolicy.tool_id == tool.id,
+            ToolPolicy.tenant_id.is_(None),
+            ToolPolicy.enabled.is_(True),
+        )
+        .first()
+    )
 
 
 def _allowed_actions(db: Session, tool: ToolRegistry, tenant_id: str) -> list[str]:
@@ -98,6 +117,17 @@ def _to_int(value) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _classified_active(db: Session) -> bool:
+    from gateway.config import settings
+
+    try:
+        from gateway import classified
+
+        return bool(classified.is_enabled(db))
+    except Exception:  # noqa: BLE001
+        return bool(settings.classified_mode)
 
 
 @personal_router.get("/workspace")
@@ -208,7 +238,7 @@ def get_workspace(request: Request, db: Session = Depends(get_db)):
             "prompt_inject_enabled": bool(settings.prompt_inject_enabled),
             "cache_enabled": bool(settings.cache_enabled),
             "semantic_cache_enabled": bool(settings.semantic_cache_enabled),
-            "classified_mode": bool(settings.classified_mode),
+            "classified_mode": bool(_classified_active(db)),
             "otel_genai_enabled": bool(settings.otel_genai_enabled),
         },
         "mcp": {
@@ -220,8 +250,8 @@ def get_workspace(request: Request, db: Session = Depends(get_db)):
             "auth": "Authorization: Bearer <你的网关 Key>",
             "bridge": {
                 "available": bridge_path.exists(),
-                "python": sys.executable,
-                "script": str(bridge_path),
+                "python": Path(sys.executable).name,
+                "script": bridge_path.name,
             },
         },
         "models": models,
