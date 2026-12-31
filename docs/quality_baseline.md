@@ -488,7 +488,7 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 - `scripts/verify_onboarding.py`：真实 DeepSeek `deepseek-chat`，耗时 760.5 ms（代表性运行）；通道先禁用后启用、snippet 调用 HTTP 200。脚本修复了 Windows venv 重定向器子进程持有 SQLite 导致的临时目录清理竞态（按进程树终止 + 等待）。
 - `scripts/verify_redis_replicas.py` 本地干跑：PostgreSQL 16 + Memurai 7.2.5（兼容）与共享 SQLite 均通过；6 次交替请求全部 200、随后 A/B 各 429 `rate_limited`、Redis `ZCARD gwrl:global=6`、loopback mock（仅用于让准入请求返回 200，不作为模型证据）恰好 6 次调用；本地是 Memurai 而非官方 Redis，官方证据由 CI `redis:7` 产生。
 - GitHub Actions：[run #53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314)（head `c9e882e`，2026-12-31T17:05:08Z–17:06:34Z）**7/7 jobs success**。`infra` job（id `164120533943`）：step 6 `Verify real PostgreSQL and official Redis 7` success；step 7 `Verify cross-process Redis 7 rate limiting (2 gateways, loopback mock upstream)` success，在官方 `redis:7` 服务容器上启动两个真实网关进程，6 次交替请求 200 后两进程均 429，Redis `ZCARD=6`。`docker build + container smoke`（版本 0.3.2-alpha）、Python 3.10/3.11/3.12/3.13 pytest、lint/security/coverage/smoke 均 success。job 日志下载需仓库管理员权限，公开 API 可读取 step 状态；本记录以 step 成功状态与脚本输出约定为证据。
-- 仍待完成：GitHub Issue/PR 证据链。历史修复已随发布提交直接推送 main，未逐项走“分支 + PR”；任务书希望的问题→PR→验证闭环待补齐，不能写成已完成。
+- GitHub Issue/PR 证据链：已创建 Issues #1–#13 记录问题、复现步骤、验收标准与证据（#1–#9 已关闭；#10 A2A、#11 HTTP MCP/stdio/diff、#12 S3-05、#13 tenant_admin 保持打开以保留未闭环项），另有 #14 用于证据索引；索引见 [`docs/github_issue_index.md`](github_issue_index.md)。历史修复为直接推送到 main 的发布提交，**未逐项走修复 PR**；本次仅用分支 `docs/issue-evidence-032` + PR 归档证据索引，因此“每个问题都有对应 PR”仍未完全满足。
 
 ### 10.6 仍未验证 / 未闭环（不得写成已通过）
 
@@ -503,7 +503,7 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 | 生产流量、独立安全审计、跨地域多副本 | 未执行；不得把 L0/局部 L1/CI 等同于生产安全或高可用。 |
 | 多副本全量状态 | profiles/路由版本（共享 DB）、句柄（kv_store）、Redis 限流、幂等占位已跨进程/共享存储；语义缓存索引、tool_monitor 画像、熔断统计、内存限流桶仍为单进程。 |
 | A2A 长链/任务挂起恢复、Streamable HTTP MCP 完整会话/SSE、stdio 连接池、外部 MCP 写 diff 预览、tenant_admin 完整读范围 | 仍未闭环；任务书允许降级为实验性并在 README/质量基线明确说明。 |
-| GitHub Issue/PR 证据链 | 仍待创建（需要 GitHub 会话或短期 PAT；不能打印/入库 Token）；当前代码与报告已准备好，可在授权后逐项建 Issue/PR 并关联关闭。 |
+| GitHub Issue/PR 证据链 | 已建 Issues #1–#13 与 #14（索引），#1–#9 关闭、#10–#13 开放；索引 [`github_issue_index.md`](github_issue_index.md)。历史修复未逐项走修复 PR（直接推 main），证据索引 PR 单独合并；不写成“每个问题都有 PR”。 |
 
 ### 10.7 复现命令
 

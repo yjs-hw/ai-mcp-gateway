@@ -288,6 +288,7 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 - [Real-model L1 report](docs/live_verify_report.md): item-by-item values for model/MCP/SSRF/rotation/multi-instance
 - [Real-data test plan](docs/real_data_test_plan.md): original L1 acceptance criteria and baseline (moved into the repo)
 - [Quality baseline and release record](docs/quality_baseline.md): measured results (section 10 current), fixes and known gaps
+- [GitHub Issue/PR evidence index](docs/github_issue_index.md): 0.3.2-alpha findings mapped to issues, fixing commits and real evidence
 - [Helm chart](deploy/helm/ai-gateway/README.md)
 - [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md)
 
