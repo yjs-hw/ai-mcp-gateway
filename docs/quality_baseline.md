@@ -430,13 +430,13 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 
 ### 10.1 结论
 
-- 版本：**0.3.2-alpha**，代码提交 `fff4108`（L1 报告与文档在后续提交中）；GitHub Actions 新 run 见 10.5。
+- 版本：**0.3.2-alpha**，代码提交 `fff4108`（L1 报告与文档在后续提交中）；GitHub Actions run [#53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314) **7/7 jobs success**，详见 10.5。
 - L0：**755 passed**，总覆盖率 **78.43%**（8928/11384），security **88.97%**（1557/1750），mcp（含 `mcp_bridge.py`）**80.90%**（1419/1754），三项门槛全部 PASS；Ruff、Bandit（中/高危 0）、`pip-audit`、离线冒烟、发布门禁待最终复跑（见 10.3）。
 - L1 全量（`--only all`，非 strict）：**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial**；场景 1（13/13）、场景 2（15/15）、场景 4（9/9）、**场景 5（4/4）全部 pass**；场景 3 为 partial（7/8），仅公网 `httpbin.org` 302 一项 blocked。
 - 真实模型接入向导：`scripts/verify_onboarding.py` 在全新数据库 + 真实 DeepSeek API 上通过：通道先以禁用草稿创建 → `/admin/onboarding/test` 真实调用上游成功 → 通道启用 → 执行返回的 snippet 调 `/v1/tools/call` 返回 HTTP 200；demo 路径被 400 拒绝。
 - 幂等与工具监控：并发/流式/工具级幂等已实现并有 5 项真实本地 HTTP + 上游回归；`tool_monitor` critical 画像在执行前以 `403 tool_quarantined` 阻断。
 - MIT 清理：商业授权/机器码模块与自毁逻辑已从主分支移除；启动完整性检查只读告警；基线覆盖 12 个核心文件。
-- 官方 Redis 7 跨进程检查：`scripts/verify_redis_replicas.py` 已加入 CI `infra` job；本地在 PostgreSQL 16 + Memurai 7.2.5（兼容）+ 共享 SQLite 上实测通过，官方 `redis:7` 证据以 GitHub Actions `infra` 日志为准。
+- 官方 Redis 7 跨进程检查：`scripts/verify_redis_replicas.py` 已加入 CI `infra` job；本地在 PostgreSQL 16 + Memurai 7.2.5（兼容）+ 共享 SQLite 上实测通过；官方 `redis:7` 服务容器上的两真实网关进程验证见 10.5（run #53005055314，step 7 success）。
 
 ### 10.2 本轮代码变更与验收点
 
@@ -487,7 +487,8 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 - 静态与发布门禁：Ruff 通过；Bandit 退出码 0（中/高危 0）；pip-audit 无已知漏洞；`scripts/smoke_check.py` 通过（版本 `0.3.2-alpha`）；`scripts/check_release.py` 通过（251 个受跟踪文件、必需文件 11 项）；`python -m gateway.security.integrity` 返回 ok（12 个核心文件）。
 - `scripts/verify_onboarding.py`：真实 DeepSeek `deepseek-chat`，耗时 760.5 ms（代表性运行）；通道先禁用后启用、snippet 调用 HTTP 200。脚本修复了 Windows venv 重定向器子进程持有 SQLite 导致的临时目录清理竞态（按进程树终止 + 等待）。
 - `scripts/verify_redis_replicas.py` 本地干跑：PostgreSQL 16 + Memurai 7.2.5（兼容）与共享 SQLite 均通过；6 次交替请求全部 200、随后 A/B 各 429 `rate_limited`、Redis `ZCARD gwrl:global=6`、loopback mock（仅用于让准入请求返回 200，不作为模型证据）恰好 6 次调用；本地是 Memurai 而非官方 Redis，官方证据由 CI `redis:7` 产生。
-- 仍待回填：GitHub Actions 新 run 结论（含 `verify_redis_replicas.py` 的官方 Redis 7 日志）与 GitHub Issue/PR 证据链。推送当前停在 GitHub sudo 二次验证页（要求 GitHub Mobile 确认或输入密码，按规则不能代填）；用户完成验证或提供短期 PAT 后推送、等待 CI 并回填。
+- GitHub Actions：[run #53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314)（head `c9e882e`，2026-12-31T17:05:08Z–17:06:34Z）**7/7 jobs success**。`infra` job（id `164120533943`）：step 6 `Verify real PostgreSQL and official Redis 7` success；step 7 `Verify cross-process Redis 7 rate limiting (2 gateways, loopback mock upstream)` success，在官方 `redis:7` 服务容器上启动两个真实网关进程，6 次交替请求 200 后两进程均 429，Redis `ZCARD=6`。`docker build + container smoke`（版本 0.3.2-alpha）、Python 3.10/3.11/3.12/3.13 pytest、lint/security/coverage/smoke 均 success。job 日志下载需仓库管理员权限，公开 API 可读取 step 状态；本记录以 step 成功状态与脚本输出约定为证据。
+- 仍待完成：GitHub Issue/PR 证据链。历史修复已随发布提交直接推送 main，未逐项走“分支 + PR”；任务书希望的问题→PR→验证闭环待补齐，不能写成已完成。
 
 ### 10.6 仍未验证 / 未闭环（不得写成已通过）
 
@@ -495,7 +496,7 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 |---|---|
 | 公网可控 302→loopback 端点（S3-05） | `httpbin.org`、`httpbingo.org`、`httpbun.com` 对 loopback 重定向目标均返回 403；S3-05 blocked，本地 S3-06 故障注入与 S3-07 对照通过。需要自建/受控公网 302 端点才能转为 pass。 |
 | 供应商真实账单 | 未读取 DeepSeek 后台账单/发票；仅验证网关记账与 usage × 配置单价一致。 |
-| 官方 Redis 上的 L1 S4 | L1 场景 4 仍用 Memurai（Redis 7.2.5 兼容）；官方 Redis 7 由 CI `verify_redis_replicas.py` 验证跨进程限流（待新 run 确认）。 |
+| 官方 Redis 上的 L1 S4 | L1 场景 4 仍用 Memurai（Redis 7.2.5 兼容）；官方 Redis 7 已由 CI `infra` job 的 `verify_redis_replicas.py` 在两真实网关进程上验证跨进程限流（run #53005055314 step 7 success）；全场景 L1 仍用 SQLite + Memurai。 |
 | 全量 L1 跑在 PostgreSQL | L1 场景使用隔离 SQLite；PostgreSQL 另有升级/集成与跨进程限流验证。 |
 | Helm 集群实装 | 仅本地 `helm lint`/`template`；未连接 Kubernetes 集群。 |
 | Docker Compose 全栈 | CI 覆盖镜像构建 + 单容器 `/health`；未执行完整 compose 多服务。 |

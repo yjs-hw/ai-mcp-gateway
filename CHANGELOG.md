@@ -84,6 +84,10 @@ real-model live verification.
   49 total**, S1/S2/S4/S5 pass, S3 partial (only public `httpbin.org`
   302-to-loopback provider 403 remains blocked). S5 real upstream calls: 7.
 - Real onboarding acceptance (DeepSeek `deepseek-chat`): passed end to end.
+- CI: GitHub Actions run [#53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314)
+  passed 7/7 jobs; the `infra` job ran the new two-gateway
+  `verify_redis_replicas.py` step against the official `redis:7` service
+  container.
 
 ### Still open
 

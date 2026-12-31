@@ -89,7 +89,9 @@ credentials, databases, private license material or personal data.
   run.
 - Real infrastructure: `verify_redis_replicas.py` passed locally with PostgreSQL
   16 + Memurai (Redis 7.2.5-compatible) and with shared SQLite; the official
-  `redis:7` step runs in the GitHub Actions `infra` job.
+  `redis:7` step passed in the GitHub Actions `infra` job (run
+  [#53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314),
+  step 7; 7/7 jobs success).
 
 ## Not verified / known limitations
 
