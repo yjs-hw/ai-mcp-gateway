@@ -430,7 +430,7 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 
 ### 10.1 结论
 
-- 版本：**0.3.2-alpha**，代码提交见标签 `v0.3.2-alpha`（发布提交）；GitHub Actions 新 run 见 10.5。
+- 版本：**0.3.2-alpha**，代码提交 `fff4108`（L1 报告与文档在后续提交中）；GitHub Actions 新 run 见 10.5。
 - L0：**755 passed**，总覆盖率 **78.43%**（8928/11384），security **88.97%**（1557/1750），mcp（含 `mcp_bridge.py`）**80.90%**（1419/1754），三项门槛全部 PASS；Ruff、Bandit（中/高危 0）、`pip-audit`、离线冒烟、发布门禁待最终复跑（见 10.3）。
 - L1 全量（`--only all`，非 strict）：**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial**；场景 1（13/13）、场景 2（15/15）、场景 4（9/9）、**场景 5（4/4）全部 pass**；场景 3 为 partial（7/8），仅公网 `httpbin.org` 302 一项 blocked。
 - 真实模型接入向导：`scripts/verify_onboarding.py` 在全新数据库 + 真实 DeepSeek API 上通过：通道先以禁用草稿创建 → `/admin/onboarding/test` 真实调用上游成功 → 通道启用 → 执行返回的 snippet 调 `/v1/tools/call` 返回 HTTP 200；demo 路径被 400 拒绝。
@@ -463,28 +463,31 @@ L1 复现命令与凭据约定见 8.6 与 README；本轮真实 Ollama 补验额
 | 依赖审计 | `pip-audit -r requirements.txt` 退出码 0，无已知漏洞 |
 | 离线冒烟 | `scripts/smoke_check.py` 通过，版本 `0.3.2-alpha` |
 | 完整性基线 | `python -m gateway.security.integrity` → ok，12 个核心文件 |
-| 发布门禁 | `scripts/check_release.py` 提交后复跑（见 10.5） |
+| 发布门禁 | `scripts/check_release.py` 通过（251 个受跟踪文件、必需文件 11 项、历史禁路径与 UTF-8 检查均 OK） |
 
 ### 10.4 L1 实测（真实 DeepSeek、官方 MCP、真实 Memurai、真实 Ollama）
 
-- 报告：[`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)；本轮先在未提交工作区上跑出 48/0/1，提交后将在最终提交上复跑并回填 commit 与生成时间（见 10.5）。
+- 报告：[`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)；代码提交 `fff4108006241cbf9034fda1b25472136070878a`，生成时间 `2026-12-31T17:01:39+00:00`，版本 `0.3.2-alpha`；全量非 strict 运行 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，退出码 0。
 - 环境：Windows、Python 3.13.9、Node v26.15.1、uvx 0.14.0、DeepSeek `deepseek-chat`、Memurai Developer 4.1.2（Redis 7.2.5 API 兼容）、真实 Ollama v0.1.48（`qwen2:0.5b`，`OLLAMA_BASE_URL=http://localhost:11434/v1`）；L1 使用隔离 SQLite 与临时密钥。
 - 单价口径：`MODEL_COST_INPUT=0.001`、`MODEL_COST_OUTPUT=0.002`（每 1000 tokens）；只证明网关记账与供应商 usage × 配置单价一致，**不是供应商账单核对**。
 - 结果：S1 13/13、S2 15/15、S3 7/8、S4 9/9、S5 4/4；S5 真实上游调用 7 次（S5-01 1、S5-02 1、S5-03 3、S5-04 2）。
 - 关键真值：
-  - **S5-01**：classified 开启、真实通道 `max_level=public`，`X-Data-Class: secret` 非流与 `stream=true` 均 403 且审计 deny；public 低密级真实模型对照 200（usage 32/29，cost 0.00009）。`CLASSIFIED_BLOCK_EXTERNAL=False` 是有意设置，用于让公网真实模型对照/Agent 工具调用先通过通道准入；secret 的拒绝审计明确含“可承载密级不足”，与外联拦截区分。
+  - **S5-01**：classified 开启、真实通道 `max_level=public`，`X-Data-Class: secret` 非流与 `stream=true` 均 403 且审计 deny；public 低密级真实模型对照 200（usage 30/21，cost 0.000072）。`CLASSIFIED_BLOCK_EXTERNAL=False` 是有意设置，用于让公网真实模型对照/Agent 工具调用先通过通道准入；secret 的拒绝审计明确含“可承载密级不足”，与外联拦截区分。
   - **S5-02**：租户 B 用租户 A 的 `confirm_token` 被 `400 invalid_confirm_token` 拒绝，A/B 工作区均无文件、A 工单保持 pending；真实模型经 `/v1/agents/run` 自主调用内置 `write_text_file`（`is_official_mcp=false`），两名独立管理员批准（同一人重复批准 409）后 `/v1/tools/confirm` 真实写入文件、工单 `used_at` 核销、重放被拒；usage 438/90，cost 0.000618。未声称验证“Agent 环内二次携带 `confirm_tokens` 自动确认”路径。
   - **S5-03**：10 线程并发同 `Idempotency-Key`：恰好 1 个非幂等 200 winner，至少 1 个 409 `idempotency_in_progress`，其余为幂等重放且响应一致；租户新增非缓存审计 1 行、`/admin/billing` 非缓存 calls +1、tokens/cost 与 winner 一致、配额只扣一次；随后顺序真实调用 2 次触达 `quota_limit=100`，后续真实请求真实 429 `quota_exceeded`，无新审计、配额不变。未读取供应商账单/计数器（已在报告 `unverified` 注明）。
-  - **S5-04**：专用网关开启 `SEMANTIC_CACHE_ENABLED=True`（内置 n-gram 向量，未配外部嵌入）；订单 `20260101001` 首问真实 miss；同订单号仅标点差异的近似改写命中语义缓存（审计 cache_hit、tokens=0）；相似问句换订单 `20260101002` 必须 `X-Gateway-Cache=miss` 且真实调用上游（tokens 24/13、cost 0.000094）。
-  - **S1/S2/S4 回归**：真实模型非流 6 次、流式 1 次、缓存命中、幂等重放、低配额 429；官方 `mcp-server-fetch` 与 filesystem stdio、官方写工具确认落盘、内置 write_text_file diff、描述篡改 409、真实模型 Agent 自主调用官方 filesystem 读工具（2632/159 tokens，cost 0.00295，5621 ms）；`keyctl rotate --apply` 前后真实模型调用成功、双副本 Memurai 限流与共享配额 429；真实 Ollama 经 SSRF 白名单调用成功（16/2 tokens，cost 0）。
+  - **S5-04**：专用网关开启 `SEMANTIC_CACHE_ENABLED=True`（内置 n-gram 向量，未配外部嵌入）；订单 `20260101001` 首问真实 miss；同订单号仅标点差异的近似改写命中语义缓存（审计 cache_hit、tokens=0）；相似问句换订单 `20260101002` 必须 `X-Gateway-Cache=miss` 且真实调用上游（tokens 24/9、总 48/19、cost 0.000086）。
+  - **S1/S2/S4 回归**：真实模型非流 6 次、流式 1 次、缓存命中（0 tokens、cost 0）、幂等重放、低配额 429；官方 `mcp-server-fetch` 与 filesystem stdio、官方写工具确认落盘、内置 write_text_file diff、描述篡改 409、真实模型 Agent 自主调用官方 filesystem 读工具（2629/158 tokens，cost 0.002945，7180.76 ms）；`keyctl rotate --apply` 前后真实模型调用成功、双副本 Memurai 限流与共享配额 429；真实 Ollama 经 SSRF 白名单调用成功（16/2 tokens，cost 0）。
   - **S3**：localtest.me / nip.io / 169.254.169.254 / 10.0.0.1 拒绝，本地真实 302 故障注入通过，localhost 白名单对照通过，真实 Ollama 通过；仅公网 httpbin 302 因上游对 loopback 重定向目标返回 403 而 blocked。
 - 报告脱敏检查：报告 JSON/MD 不含真实模型 Key、`sk-` 形态 token、Bearer 长 token 或临时运行路径；真实 Key 只在当前进程环境变量与临时隔离文件（已清理）中出现。
 
-### 10.5 独立真实验收与 CI 证据（待回填）
+### 10.5 独立真实验收与 CI 证据
 
-- `scripts/verify_onboarding.py`：真实 DeepSeek `deepseek-chat`，耗时 760.5 ms（本轮代表性运行）；通道先禁用后启用、snippet 调用 HTTP 200。脚本修复了 Windows venv 重定向器子进程持有 SQLite 导致的临时目录清理竞态（按进程树终止 + 等待）。
+- 最终 L1 全量非 strict：在代码提交 `fff4108006241cbf9034fda1b25472136070878a` 上复跑，生成时间 `2026-12-31T17:01:39+00:00`，版本 `0.3.2-alpha`；**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial，exit 0**；报告见 [`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)。
+- strict 全量：`--only all --strict --report-dir docs/strict`，生成时间 `2026-12-31T17:04:50+00:00`，同一提交；**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，exit code 1**；唯一 blocked 项是 S3-05（外部 httpbin 403）。报告见 [`docs/strict/live_verify_report.json`](strict/live_verify_report.json) / [`docs/strict/live_verify_report.md`](strict/live_verify_report.md)。非零退出仅由 S3-05 导致，其余 48 项（含 S5 4/4）全部通过。
+- 静态与发布门禁：Ruff 通过；Bandit 退出码 0（中/高危 0）；pip-audit 无已知漏洞；`scripts/smoke_check.py` 通过（版本 `0.3.2-alpha`）；`scripts/check_release.py` 通过（251 个受跟踪文件、必需文件 11 项）；`python -m gateway.security.integrity` 返回 ok（12 个核心文件）。
+- `scripts/verify_onboarding.py`：真实 DeepSeek `deepseek-chat`，耗时 760.5 ms（代表性运行）；通道先禁用后启用、snippet 调用 HTTP 200。脚本修复了 Windows venv 重定向器子进程持有 SQLite 导致的临时目录清理竞态（按进程树终止 + 等待）。
 - `scripts/verify_redis_replicas.py` 本地干跑：PostgreSQL 16 + Memurai 7.2.5（兼容）与共享 SQLite 均通过；6 次交替请求全部 200、随后 A/B 各 429 `rate_limited`、Redis `ZCARD gwrl:global=6`、loopback mock（仅用于让准入请求返回 200，不作为模型证据）恰好 6 次调用；本地是 Memurai 而非官方 Redis，官方证据由 CI `redis:7` 产生。
-- 待回填：GitHub Actions 新 run 结论（含 `verify_redis_replicas.py` 的官方 Redis 7 日志）、提交哈希、L1 报告最终 commit/生成时间、strict 复跑结果、最终静态/冒烟/门禁命令输出。
+- 仍待回填：GitHub Actions 新 run 结论（含 `verify_redis_replicas.py` 的官方 Redis 7 日志）与 GitHub Issue/PR 证据链。推送当前停在 GitHub sudo 二次验证页（要求 GitHub Mobile 确认或输入密码，按规则不能代填）；用户完成验证或提供短期 PAT 后推送、等待 CI 并回填。
 
 ### 10.6 仍未验证 / 未闭环（不得写成已通过）
 

@@ -1,0 +1,3992 @@
+{
+  "schema_version": 1,
+  "layer": "L1",
+  "title": "AI MCP Gateway L1 真实验收报告",
+  "timestamp": "2026-12-31T17:04:50+00:00",
+  "generated_at": "2026-12-31T17:04:50+00:00",
+  "commit": "fff4108006241cbf9034fda1b25472136070878a",
+  "git": {
+    "commit": "fff4108006241cbf9034fda1b25472136070878a",
+    "source": "git_dir"
+  },
+  "gateway_version": "0.3.2-alpha",
+  "environment": {
+    "layer": "L1",
+    "live": true,
+    "mock_used": false,
+    "monkeypatch_used": false,
+    "script": "scripts/live_verify.py",
+    "python": "3.13.9",
+    "platform": "Windows",
+    "gateway_version": "0.3.2-alpha",
+    "gateway_version_from_file": "0.3.2-alpha",
+    "commit": "fff4108006241cbf9034fda1b25472136070878a",
+    "commit_source": "git_dir",
+    "integrity_baseline": {
+      "exists": true,
+      "matches": true,
+      "files": 12,
+      "mismatched_files": 0
+    },
+    "selected_groups": [
+      "model",
+      "mcp",
+      "ssrf",
+      "rotation",
+      "redis",
+      "s5"
+    ],
+    "skipped_groups": [],
+    "model": {
+      "configured": true,
+      "missing_env": [],
+      "invalid_env": [],
+      "provider": "deepseek",
+      "provider_source": "env",
+      "model": "deepseek-chat",
+      "model_source": "env",
+      "base_url_class": "public",
+      "host_classes": [
+        "public"
+      ],
+      "host_resolve_error": "",
+      "cost_input": 0.001,
+      "cost_output": 0.002,
+      "cost_input_source": "env",
+      "cost_output_source": "env",
+      "price_unit": "currency_per_1000_tokens",
+      "cost_formula": "prompt_tokens/1000*cost_input + completion_tokens/1000*cost_output"
+    },
+    "mcp": {
+      "npx_available": true,
+      "npx_command_label": "npx.cmd",
+      "uvx_available": true,
+      "uvx_command_label": "uvx.exe",
+      "timeout_seconds": 180.0,
+      "model_driven_tool_call_enabled": true,
+      "official_servers": [
+        "@modelcontextprotocol/server-filesystem via npx",
+        "mcp-server-fetch via uvx"
+      ],
+      "tamper_fixture": "scripts/live_verify_fixtures/tamper_mcp.py (controlled real stdio process)"
+    },
+    "redis": {
+      "configured": true,
+      "reachable": true,
+      "global_limit_key_pre_existing": false,
+      "cleanup_attempted": true,
+      "cleanup_ok": true,
+      "url_in_report": false
+    },
+    "ollama": {
+      "configured": true,
+      "base_url_class": "loopback",
+      "detected": true,
+      "model": "qwen2:0.5b"
+    },
+    "isolation": {
+      "real_gateway_subprocess": true,
+      "temporary_sqlite_per_scenario": true,
+      "temporary_master_key_files": true,
+      "temporary_admin_keys": true,
+      "real_user_gateway_db_touched": false,
+      "real_user_master_key_touched": false,
+      "gateway_dev_bypass_set": false,
+      "semantic_cache_disabled_by_default": true,
+      "semantic_cache_enabled_in": [
+        "5 (S5-04 only)"
+      ],
+      "classified_mode_used_in": [
+        "5 (S5-01, S5-02)"
+      ],
+      "http_redirects_followed_by_verify_script": false,
+      "model_host_allowlisted": true,
+      "run_dir_removed": true,
+      "run_dir_kept": false
+    },
+    "notes": [
+      "L1 只记录真实运行；blocked / not_verified 不计为通过；L0 离线测试未在本脚本内运行，也不作为验收证据。",
+      "网关计费公式为 prompt_tokens/1000*cost_input + completion_tokens/1000*cost_output（见 gateway/monitor/billing.py）；报告中的 cost_input / cost_output 单位为「金额/1000 tokens」，成本核对容差为 2e-6。",
+      "场景 1 的隔离网关显式关闭语义缓存，仅保留精确响应缓存；真实上游调用数 = 6 非流式 + 1 流式 + 缓存首问 + 幂等首调 + 配额首调 = 10。",
+      "302 重定向测试（S3-05/S3-06）要求重定向目标被 SSRF 校验拒绝或未被跟随，且 loopback 监听器 0 次触达；S3-05 依赖公网 httpbin，失败时按 blocked 记录真实原因。",
+      "S3-07 的本地监听器仅用于证明 SSRF_ALLOW_HOSTS 控制面放行，不是模型，也不是 Ollama；Ollama 证据只来自 S3-08 的真实 Ollama 检测与调用。",
+      "场景 2 的官方 filesystem / fetch 主证据为 S2-01..S2-08、S2-14、S2-15（经真实 stdio 与网关）；S2-09/S2-10 是内置 write_text_file 的真实审批/diff 证据（已标注内置工具，不是官方 MCP 主判据）；S2-11/S2-12 使用本地受控篡改夹具 tamper_mcp.py（已标注非官方服务，仅用于描述变更被拒子项）。",
+      "场景 5（S5-01..S5-04）是 2026-12 新发现旁路/隔离问题的真实模型端到端回归：每个子场景使用独立隔离网关进程与独立临时 SQLite；全部记录都基于真实 HTTP 请求、真实网关子进程、真实模型通道与真实文件，S5 额外依赖真实模型凭据。",
+      "S5-01/S5-02 在 classified 模式下显式设置 CLASSIFIED_BLOCK_EXTERNAL=False：任务书要求用公网真实模型做低密级对照与 Agent 工具调用；secret 请求被拒原因由通道 max_level=public 的密级准入给出（审计 error_message 含 classified_denied: level=secret 与“可承载密级不足”）。",
+      "S5-02 使用内置 write_text_file（隔离租户工作区真实文件；不是官方 filesystem MCP，官方写工具审批/真实写入证据见 S2-14/S2-15）；待确认请求由真实模型经 /v1/agents/run 触发，两名独立管理员（/admin/users 创建）批准后由 /v1/tools/confirm 确认执行，工单 used_at 非空即已核销；本场景未使用 confirm_tokens 让 Agent 环二次进入，不声称验证该路径。",
+      "S5-03 的“同一幂等键只执行一次上游”由网关审计非缓存行数=1、/admin/billing 非缓存 calls 增量=1、租户 quota_used 增量=响应 usage 之和、以及并发重放 X-Gateway-Cache=idempotent 且响应体一致共同证明；未读取模型供应商侧账单或计数器，供应商实际扣费/发票不在 L1 验证范围。",
+      "S5-04 仅在专用网关开启语义缓存（SEMANTIC_CACHE_ENABLED=True，内置 n-gram 特征向量，未配置外部嵌入服务）；同订单号近似改写作为阳性对照（应命中语义缓存），不同订单号相似问句必须真实调用上游（审计非缓存且 tokens>0、X-Gateway-Cache=miss）。",
+      "所有临时 master key、管理员 Key、租户 Key、SQLite 与备份均在临时 run 目录；运行结束默认清理，报告不含这些路径或密钥。"
+    ]
+  },
+  "summary": {
+    "overall_verdict": "partial",
+    "counts": {
+      "pass": 48,
+      "fail": 0,
+      "blocked": 1,
+      "not_verified": 0,
+      "total": 49
+    },
+    "scenario_verdicts": {
+      "1": "pass",
+      "2": "pass",
+      "3": "partial",
+      "4": "pass",
+      "5": "pass"
+    },
+    "scenario_counts": {
+      "1": {
+        "pass": 13,
+        "fail": 0,
+        "blocked": 0,
+        "not_verified": 0,
+        "total": 13
+      },
+      "2": {
+        "pass": 15,
+        "fail": 0,
+        "blocked": 0,
+        "not_verified": 0,
+        "total": 15
+      },
+      "3": {
+        "pass": 7,
+        "fail": 0,
+        "blocked": 1,
+        "not_verified": 0,
+        "total": 8
+      },
+      "4": {
+        "pass": 9,
+        "fail": 0,
+        "blocked": 0,
+        "not_verified": 0,
+        "total": 9
+      },
+      "5": {
+        "pass": 4,
+        "fail": 0,
+        "blocked": 0,
+        "not_verified": 0,
+        "total": 4
+      }
+    },
+    "selected_groups": [
+      "model",
+      "mcp",
+      "ssrf",
+      "rotation",
+      "redis",
+      "s5"
+    ],
+    "skipped_groups": [],
+    "strict": true,
+    "exit_code": 1,
+    "exit_policy": "strict: fail/blocked/not_verified/skipped => nonzero; default: only fail => nonzero",
+    "s1_real_upstream_model_calls": 10,
+    "records_with_upstream_model_call": 19,
+    "s5_real_upstream_model_calls": 7,
+    "s5_checks": {
+      "S5-01": "classified_secret_non_stream_and_stream_403_deny_with_low_level_real_model_control",
+      "S5-02": "cross_tenant_confirm_token_rejected_and_real_model_agent_dual_approval_writes_file_ticket_consumed",
+      "S5-03": "ten_concurrent_idempotent_real_requests_single_upstream_billing_and_token_quota_429",
+      "S5-04": "semantic_cache_different_order_id_isolation_forces_real_upstream_call"
+    },
+    "price_unit": "currency_per_1000_tokens",
+    "cost_formula": "prompt_tokens/1000*cost_input + completion_tokens/1000*cost_output",
+    "cost_tolerance": 2e-06
+  },
+  "records": [
+    {
+      "id": "S1-01",
+      "timestamp": "2026-12-31T17:01:53+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_01",
+      "model": "deepseek-chat",
+      "prompt_tokens": 13,
+      "completion_tokens": 32,
+      "latency_ms": 1306.65,
+      "amount": 7.7e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "45d942bbc07b4d80a6b9fbe9eca38fc7",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 1009.57,
+          "tokens_input": 13,
+          "tokens_output": 32,
+          "cost": 7.7e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 7.7e-05,
+        "cost_header": 7.7e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "45d942bbc07b4d80a6b9fbe9eca38fc7",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 58,
+        "finish_reason": "length",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 13/32，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-02",
+      "timestamp": "2026-12-31T17:01:55+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_02",
+      "model": "deepseek-chat",
+      "prompt_tokens": 13,
+      "completion_tokens": 32,
+      "latency_ms": 831.7,
+      "amount": 7.7e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "aef93a6402f64f89b82c6b6985a26e11",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 550.66,
+          "tokens_input": 13,
+          "tokens_output": 32,
+          "cost": 7.7e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 7.7e-05,
+        "cost_header": 7.7e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "aef93a6402f64f89b82c6b6985a26e11",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 53,
+        "finish_reason": "length",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 13/32，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-03",
+      "timestamp": "2026-12-31T17:01:56+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_03",
+      "model": "deepseek-chat",
+      "prompt_tokens": 12,
+      "completion_tokens": 23,
+      "latency_ms": 951.18,
+      "amount": 5.8e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "a4e3a51de81e4aa685a9b6f0b262f66f",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 643.27,
+          "tokens_input": 12,
+          "tokens_output": 23,
+          "cost": 5.8e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 5.8e-05,
+        "cost_header": 5.8e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "a4e3a51de81e4aa685a9b6f0b262f66f",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 42,
+        "finish_reason": "stop",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 12/23，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-04",
+      "timestamp": "2026-12-31T17:01:57+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_04",
+      "model": "deepseek-chat",
+      "prompt_tokens": 12,
+      "completion_tokens": 27,
+      "latency_ms": 851.67,
+      "amount": 6.6e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "c832e72889074e5d8f35bd547f283e77",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 555.61,
+          "tokens_input": 12,
+          "tokens_output": 27,
+          "cost": 6.6e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 6.6e-05,
+        "cost_header": 6.6e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "c832e72889074e5d8f35bd547f283e77",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 47,
+        "finish_reason": "stop",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 12/27，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-05",
+      "timestamp": "2026-12-31T17:01:58+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_05",
+      "model": "deepseek-chat",
+      "prompt_tokens": 12,
+      "completion_tokens": 19,
+      "latency_ms": 919.48,
+      "amount": 5e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "c291088a72164e2ebea739f148eaf15e",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 649.04,
+          "tokens_input": 12,
+          "tokens_output": 19,
+          "cost": 5e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 5e-05,
+        "cost_header": 5e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "c291088a72164e2ebea739f148eaf15e",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 36,
+        "finish_reason": "stop",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 12/19，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-06",
+      "timestamp": "2026-12-31T17:01:59+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_non_stream_06",
+      "model": "deepseek-chat",
+      "prompt_tokens": 15,
+      "completion_tokens": 30,
+      "latency_ms": 951.43,
+      "amount": 7.5e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "be665ef39c634329aadd4e18821999db",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 650.67,
+          "tokens_input": 15,
+          "tokens_output": 30,
+          "cost": 7.5e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 7.5e-05,
+        "cost_header": 7.5e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "be665ef39c634329aadd4e18821999db",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 53,
+        "finish_reason": "stop",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 15/30，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S1-07",
+      "timestamp": "2026-12-31T17:02:01+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "chat_stream_01",
+      "model": "deepseek-chat",
+      "prompt_tokens": 14,
+      "completion_tokens": 33,
+      "latency_ms": 1059.25,
+      "amount": 8e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "cc8840609617423e8dd7de90a4cdfdc5",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 779.86,
+          "tokens_input": 14,
+          "tokens_output": 33,
+          "cost": 8e-05,
+          "is_cache_hit": false,
+          "ttft_ms": 223.13,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 8e-05,
+        "cost_header": null,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "http_status_200": true,
+          "stream_done_marker": true,
+          "stream_chunks_positive": true,
+          "cache_bypassed": true
+        },
+        "request_id": "cc8840609617423e8dd7de90a4cdfdc5",
+        "x_gateway_cache": "bypass",
+        "x_gateway_model": "deepseek-chat",
+        "client_ttft_ms": 500.08,
+        "chunk_count": 36,
+        "finish_reason": "stop",
+        "content_chars": 57,
+        "upstream_model_call": true,
+        "summary": "流式：36 chunks，TTFT 500ms，usage 14/33"
+      }
+    },
+    {
+      "id": "S1-08",
+      "timestamp": "2026-12-31T17:02:02+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "response_cache_first_miss",
+      "model": "deepseek-chat",
+      "prompt_tokens": 13,
+      "completion_tokens": 17,
+      "latency_ms": 843.26,
+      "amount": 4.7e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "b3cd439844db466295a50b97a8b6b664",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 547.54,
+          "tokens_input": 13,
+          "tokens_output": 17,
+          "cost": 4.7e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 4.7e-05,
+        "cost_header": 4.7e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true,
+          "audit_not_cache_hit": true
+        },
+        "request_id": "b3cd439844db466295a50b97a8b6b664",
+        "x_gateway_cache": "miss",
+        "response_body_sha256": "9c02970ec50e4b6fa705b21e15de896055e13f42b41cc10213da941fd61ff7f0",
+        "upstream_model_call": true,
+        "summary": "缓存首问为真实上游调用（miss）"
+      }
+    },
+    {
+      "id": "S1-09",
+      "timestamp": "2026-12-31T17:02:02+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "response_cache_second_hit",
+      "model": "deepseek-chat",
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "latency_ms": 325.62,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "cache_hit_header": true,
+          "audit_found": true,
+          "audit_cache_hit": true,
+          "audit_tokens_zero": true,
+          "audit_cost_zero": true,
+          "response_body_identical": true
+        },
+        "request_id": "8daba952606b494aa3fcd7ace87975e5",
+        "first_request_id": "b3cd439844db466295a50b97a8b6b664",
+        "x_gateway_cache": "hit",
+        "second_latency_ms": 325.62,
+        "first_latency_ms": 843.26,
+        "latency_reduction_percent": 61.39,
+        "cache_benefit_observed": true,
+        "response_body_sha256": "9c02970ec50e4b6fa705b21e15de896055e13f42b41cc10213da941fd61ff7f0",
+        "audit": {
+          "request_id": "8daba952606b494aa3fcd7ace87975e5",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": null,
+          "model": null,
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 0.0,
+          "tokens_input": 0,
+          "tokens_output": 0,
+          "cost": 0.0,
+          "is_cache_hit": true,
+          "ttft_ms": null,
+          "decision": null,
+          "tool_name": null,
+          "tool_action": null
+        },
+        "upstream_model_call": false,
+        "summary": "缓存命中：X-Gateway-Cache=hit，审计 cache_hit，耗时 843ms→326ms"
+      }
+    },
+    {
+      "id": "S1-10",
+      "timestamp": "2026-12-31T17:02:04+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "idempotency_first_call",
+      "model": "deepseek-chat",
+      "prompt_tokens": 12,
+      "completion_tokens": 25,
+      "latency_ms": 812.5,
+      "amount": 6.2e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "ab17805bf1fb42c5a4a2c4e4e50dcfba",
+          "tenant_id": "7b004f8744394e60904e5acbbf733130",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 530.25,
+          "tokens_input": 12,
+          "tokens_output": 25,
+          "cost": 6.2e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 6.2e-05,
+        "cost_header": 6.2e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true
+        },
+        "request_id": "ab17805bf1fb42c5a4a2c4e4e50dcfba",
+        "upstream_model_call": true,
+        "idempotency_key_used": true,
+        "response_body_sha256": "17ee5f7ef8443f1e4d6144eaa49bf783d38bf3d39f0c512abcc39479ec681bda",
+        "summary": "幂等首调真实成功并记入审计/计费"
+      }
+    },
+    {
+      "id": "S1-11",
+      "timestamp": "2026-12-31T17:02:05+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "idempotency_replay_no_new_billing",
+      "model": "deepseek-chat",
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "latency_ms": 295.2,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "cache_header_idempotent": true,
+          "response_body_identical": true,
+          "no_new_audit_rows_for_tenant": true,
+          "no_audit_for_replay_request_id": true,
+          "tenant_quota_unchanged": true,
+          "replay_request_id_differs": true
+        },
+        "request_id": "6bdbe1d5ef2141a89f7cf2ca3f40d68d",
+        "first_request_id": "ab17805bf1fb42c5a4a2c4e4e50dcfba",
+        "x_gateway_cache": "idempotent",
+        "audit_count_for_tenant_before": 10,
+        "audit_count_for_tenant_after": 10,
+        "quota_used_before": 354,
+        "quota_used_after": 354,
+        "response_body_sha256": "17ee5f7ef8443f1e4d6144eaa49bf783d38bf3d39f0c512abcc39479ec681bda",
+        "replay_has_audit_row": false,
+        "upstream_model_call": false,
+        "idempotency_key_used": true,
+        "summary": "同一 Idempotency-Key 重放返回一致响应，审计与配额均未新增"
+      }
+    },
+    {
+      "id": "S1-12",
+      "timestamp": "2026-12-31T17:02:07+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "quota_tenant_real_call_consumes_quota",
+      "model": "deepseek-chat",
+      "prompt_tokens": 11,
+      "completion_tokens": 24,
+      "latency_ms": 876.81,
+      "amount": 5.9e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "266798c3c9824d4db60c94aa6c45d6a3",
+          "tenant_id": "93141b4e55714d769c1d6dd9fe3810ba",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 574.82,
+          "tokens_input": 11,
+          "tokens_output": 24,
+          "cost": 5.9e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 5.9e-05,
+        "cost_header": 5.9e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "quota_used_grew_by_tokens": true,
+          "quota_limit_is_1": true
+        },
+        "request_id": "266798c3c9824d4db60c94aa6c45d6a3",
+        "quota_limit": 1,
+        "quota_used": 35,
+        "upstream_model_call": true,
+        "summary": "低配额租户首调真实消耗配额（used=35）"
+      }
+    },
+    {
+      "id": "S1-13",
+      "timestamp": "2026-12-31T17:02:08+00:00",
+      "scenario": "1",
+      "subscenario": "",
+      "check": "quota_second_request_real_429",
+      "model": "deepseek-chat",
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "latency_ms": 281.35,
+      "amount": 0.0,
+      "http_status": 429,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_429": true,
+          "error_code_quota_exceeded": true,
+          "no_new_audit_row": true,
+          "quota_unchanged": true
+        },
+        "error_code": "quota_exceeded",
+        "quota_limit": 1,
+        "quota_used": 35,
+        "audit_rows_before": 1,
+        "audit_rows_after": 1,
+        "upstream_model_call": false,
+        "summary": "配额耗尽后的真实请求被网关以 429 quota_exceeded 拦截"
+      }
+    },
+    {
+      "id": "S2-01",
+      "timestamp": "2026-12-31T17:02:10+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_filesystem_mcp_handshake_tools_list",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 1710.45,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "initialize_ok": true,
+          "tools_non_empty": true,
+          "read_tool_present": true
+        },
+        "protocol_version": "2025-06-18",
+        "server_info": {
+          "name": "secure-filesystem-server",
+          "version": "2.6.0"
+        },
+        "tools": [
+          {
+            "name": "read_file",
+            "description_chars": 91,
+            "description_sha256": "da532979a4f5885e27cec3aa62db195434b7dd075704bd5b953e0a1cfce4d6cb",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "read_text_file",
+            "description_chars": 736,
+            "description_sha256": "4710022df003aea3e2635805c54290be28e8d980324bcc3ec4baeca498c481d0",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "read_media_file",
+            "description_chars": 467,
+            "description_sha256": "a06b763665e28d5f4e8385cd1c25edd13728c12aad02dfa79719fb9f4ddd4e55",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "read_multiple_files",
+            "description_chars": 438,
+            "description_sha256": "4281d951689583efd1dde86be3597c66bac2f73b212b859b35c9c1cfb10e26c3",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "write_file",
+            "description_chars": 228,
+            "description_sha256": "182c8895da7eacc6f301ba5895d779aca5c0a29cf622fa14f34f728657f79688",
+            "read_only_hint": false,
+            "destructive_hint": true
+          },
+          {
+            "name": "append_file",
+            "description_chars": 316,
+            "description_sha256": "9b1582c2a4364694b29dafca4df47cffce1e07c4c30760cac18e3e8fc45e0793",
+            "read_only_hint": false,
+            "destructive_hint": false
+          },
+          {
+            "name": "edit_file",
+            "description_chars": 769,
+            "description_sha256": "baccaa9a56ee8245dcc3ce8ba95b56b5c017e4c012a2463a7ee3c223ea66fc56",
+            "read_only_hint": false,
+            "destructive_hint": true
+          },
+          {
+            "name": "create_directory",
+            "description_chars": 310,
+            "description_sha256": "7e243b9bddbea4a901f0807ae14535972587b896eecde076b03dd4fbd3a9b5bd",
+            "read_only_hint": false,
+            "destructive_hint": false
+          },
+          {
+            "name": "list_directory",
+            "description_chars": 449,
+            "description_sha256": "12438766f30b67482341873ba7efc178bb8bf175c79a9a5160d3c2f3d7a1a915",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "list_directory_with_sizes",
+            "description_chars": 469,
+            "description_sha256": "7d39da98d69588a07f6bbc397037f789e81be72758018b56c36e5c188e3bb2c4",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "directory_tree",
+            "description_chars": 474,
+            "description_sha256": "b562add9516c5031b6feef7dd8c85ae52217052abf9058b9ce185af1c6bb8e79",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "move_file",
+            "description_chars": 377,
+            "description_sha256": "43d5d081f13b6e8cc96481f3f487181b8b988ce4f2d01a9f36e6c1eee3d517db",
+            "read_only_hint": false,
+            "destructive_hint": true
+          },
+          {
+            "name": "copy_file",
+            "description_chars": 318,
+            "description_sha256": "0bffe66d884cfa32a94156a77ff4d1bb6aa576472dd8ba3f230e8aa9380b2e00",
+            "read_only_hint": false,
+            "destructive_hint": false
+          },
+          {
+            "name": "delete_file",
+            "description_chars": 378,
+            "description_sha256": "00c282380dd9acc08cbbb4f7838f8cdf1004272bd530282478b3b5f6a2176ca5",
+            "read_only_hint": false,
+            "destructive_hint": true
+          },
+          {
+            "name": "delete_directory",
+            "description_chars": 422,
+            "description_sha256": "aeaae18a16186edb43c8a1b174de9d948a6a38a4254f5a46b66f713a0b32380f",
+            "read_only_hint": false,
+            "destructive_hint": true
+          },
+          {
+            "name": "search_files",
+            "description_chars": 473,
+            "description_sha256": "9711172d30a3678c6b07a6a88046fa08a167417ef99c2da7cbcdae4186bbc206",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "get_file_info",
+            "description_chars": 312,
+            "description_sha256": "870f0fb3b01ee1f6ce03683500cb318db2306f947ec913a9d856b7565df185cd",
+            "read_only_hint": true,
+            "destructive_hint": false
+          },
+          {
+            "name": "list_allowed_directories",
+            "description_chars": 248,
+            "description_sha256": "aa4aecbfa97e7b0b2f37e02248d576743e3ba69c5a3a33ef0334ed652e445474",
+            "read_only_hint": true,
+            "destructive_hint": false
+          }
+        ],
+        "command_label": "npx.cmd",
+        "evidence_kind": "official @modelcontextprotocol/server-filesystem over real stdio",
+        "upstream_model_call": false,
+        "summary": "官方 filesystem stdio 真实握手 + tools/list：18 tools"
+      }
+    },
+    {
+      "id": "S2-02",
+      "timestamp": "2026-12-31T17:02:10+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_filesystem_mcp_readonly_call",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 12.69,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "call_not_error": true,
+          "canary_content_seen": true
+        },
+        "tool": "read_text_file",
+        "content_chars": 134,
+        "is_error": false,
+        "server_info": {
+          "name": "secure-filesystem-server",
+          "version": "2.6.0"
+        },
+        "evidence_kind": "official @modelcontextprotocol/server-filesystem over real stdio",
+        "upstream_model_call": false,
+        "summary": "官方 filesystem stdio 只读调用成功，真实读到 canary 文件内容"
+      }
+    },
+    {
+      "id": "S2-03",
+      "timestamp": "2026-12-31T17:02:12+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_fetch_mcp_handshake_tools_list",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 1430.73,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "initialize_ok": true,
+          "tools_non_empty": true
+        },
+        "protocol_version": "2025-06-18",
+        "server_info": {
+          "name": "mcp-fetch",
+          "version": "2026.12.25"
+        },
+        "tools": [
+          {
+            "name": "fetch",
+            "description_chars": 307,
+            "description_sha256": "c24b2c15805bfaab505d376dd620ec75a07761eaf2ed6d1e152d0cb52d0dd6dd",
+            "read_only_hint": true,
+            "destructive_hint": false
+          }
+        ],
+        "command_label": "uvx.exe",
+        "evidence_kind": "official mcp-server-fetch over real stdio",
+        "upstream_model_call": false,
+        "summary": "官方 fetch stdio 真实握手 + tools/list：1 tools"
+      }
+    },
+    {
+      "id": "S2-04",
+      "timestamp": "2026-12-31T17:02:16+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_fetch_mcp_public_readonly_call",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 4376.03,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "tool": "fetch",
+        "url_class": "public_page_example.com",
+        "attempts": 1,
+        "not_error": true,
+        "content_chars": 208,
+        "contains_example_domain_marker": true,
+        "evidence_kind": "official mcp-server-fetch over real stdio",
+        "upstream_model_call": false,
+        "summary": "官方 fetch 真实读取公开页面 <url:redacted> 成功"
+      }
+    },
+    {
+      "id": "S2-05",
+      "timestamp": "2026-12-31T17:02:30+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "gateway_stdio_filesystem_register_and_tools_list",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "register_http_200": true,
+          "server_id_present": true,
+          "sync_tools_non_empty": true,
+          "all_local_names_prefixed": true,
+          "registered_tools_in_mcp_tools_list": true,
+          "registered_tool_meta_present": true,
+          "mcp_tools_list_http_200": true
+        },
+        "http_status": 200,
+        "error_code": "",
+        "message_excerpt": "",
+        "server_id": "080425af290c4d20a3e102f02d096354",
+        "transport": "stdio",
+        "prefix": "lvfs_",
+        "registered_tools": [
+          "lvfs_read_file",
+          "lvfs_read_text_file",
+          "lvfs_read_media_file",
+          "lvfs_read_multiple_files",
+          "lvfs_write_file",
+          "lvfs_append_file",
+          "lvfs_edit_file",
+          "lvfs_create_directory",
+          "lvfs_list_directory",
+          "lvfs_list_directory_with_sizes",
+          "lvfs_directory_tree",
+          "lvfs_move_file",
+          "lvfs_copy_file",
+          "lvfs_delete_file",
+          "lvfs_delete_directory",
+          "lvfs_search_files",
+          "lvfs_get_file_info",
+          "lvfs_list_allowed_directories"
+        ],
+        "tools_meta": [
+          {
+            "name": "lvfs_read_file",
+            "risk_level": "low",
+            "description_chars": 91,
+            "description_sha256": "da532979a4f5885e27cec3aa62db195434b7dd075704bd5b953e0a1cfce4d6cb",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_read_text_file",
+            "risk_level": "low",
+            "description_chars": 736,
+            "description_sha256": "4710022df003aea3e2635805c54290be28e8d980324bcc3ec4baeca498c481d0",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_read_media_file",
+            "risk_level": "low",
+            "description_chars": 467,
+            "description_sha256": "a06b763665e28d5f4e8385cd1c25edd13728c12aad02dfa79719fb9f4ddd4e55",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_read_multiple_files",
+            "risk_level": "low",
+            "description_chars": 438,
+            "description_sha256": "4281d951689583efd1dde86be3597c66bac2f73b212b859b35c9c1cfb10e26c3",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_write_file",
+            "risk_level": "high",
+            "description_chars": 228,
+            "description_sha256": "182c8895da7eacc6f301ba5895d779aca5c0a29cf622fa14f34f728657f79688",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_append_file",
+            "risk_level": "high",
+            "description_chars": 316,
+            "description_sha256": "9b1582c2a4364694b29dafca4df47cffce1e07c4c30760cac18e3e8fc45e0793",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_edit_file",
+            "risk_level": "high",
+            "description_chars": 769,
+            "description_sha256": "baccaa9a56ee8245dcc3ce8ba95b56b5c017e4c012a2463a7ee3c223ea66fc56",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_create_directory",
+            "risk_level": "high",
+            "description_chars": 310,
+            "description_sha256": "7e243b9bddbea4a901f0807ae14535972587b896eecde076b03dd4fbd3a9b5bd",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_list_directory",
+            "risk_level": "low",
+            "description_chars": 449,
+            "description_sha256": "12438766f30b67482341873ba7efc178bb8bf175c79a9a5160d3c2f3d7a1a915",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_list_directory_with_sizes",
+            "risk_level": "low",
+            "description_chars": 469,
+            "description_sha256": "7d39da98d69588a07f6bbc397037f789e81be72758018b56c36e5c188e3bb2c4",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_directory_tree",
+            "risk_level": "low",
+            "description_chars": 474,
+            "description_sha256": "b562add9516c5031b6feef7dd8c85ae52217052abf9058b9ce185af1c6bb8e79",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_move_file",
+            "risk_level": "high",
+            "description_chars": 377,
+            "description_sha256": "43d5d081f13b6e8cc96481f3f487181b8b988ce4f2d01a9f36e6c1eee3d517db",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_copy_file",
+            "risk_level": "high",
+            "description_chars": 318,
+            "description_sha256": "0bffe66d884cfa32a94156a77ff4d1bb6aa576472dd8ba3f230e8aa9380b2e00",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_delete_file",
+            "risk_level": "high",
+            "description_chars": 378,
+            "description_sha256": "00c282380dd9acc08cbbb4f7838f8cdf1004272bd530282478b3b5f6a2176ca5",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_delete_directory",
+            "risk_level": "high",
+            "description_chars": 422,
+            "description_sha256": "aeaae18a16186edb43c8a1b174de9d948a6a38a4254f5a46b66f713a0b32380f",
+            "policies": [
+              {
+                "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_search_files",
+            "risk_level": "low",
+            "description_chars": 473,
+            "description_sha256": "9711172d30a3678c6b07a6a88046fa08a167417ef99c2da7cbcdae4186bbc206",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_get_file_info",
+            "risk_level": "low",
+            "description_chars": 312,
+            "description_sha256": "870f0fb3b01ee1f6ce03683500cb318db2306f947ec913a9d856b7565df185cd",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          },
+          {
+            "name": "lvfs_list_allowed_directories",
+            "risk_level": "low",
+            "description_chars": 248,
+            "description_sha256": "aa4aecbfa97e7b0b2f37e02248d576743e3ba69c5a3a33ef0334ed652e445474",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          }
+        ],
+        "mcp_tools_list_http_status": 200,
+        "mcp_tools_list_error": "",
+        "mcp_tool_names": [
+          "lvfs_read_file",
+          "lvfs_read_text_file",
+          "lvfs_read_media_file",
+          "lvfs_read_multiple_files",
+          "lvfs_write_file",
+          "lvfs_append_file",
+          "lvfs_edit_file",
+          "lvfs_create_directory",
+          "lvfs_list_directory",
+          "lvfs_list_directory_with_sizes",
+          "lvfs_directory_tree",
+          "lvfs_move_file",
+          "lvfs_copy_file",
+          "lvfs_delete_file",
+          "lvfs_delete_directory",
+          "lvfs_search_files",
+          "lvfs_get_file_info",
+          "lvfs_list_allowed_directories"
+        ],
+        "command_label": "npx.cmd",
+        "evidence_kind": "official @modelcontextprotocol/server-filesystem over gateway stdio",
+        "upstream_model_call": false,
+        "summary": "live-verify-filesystem 经管理 API 以 stdio 真实注册，/mcp tools/list 返回 18 个带前缀工具"
+      }
+    },
+    {
+      "id": "S2-06",
+      "timestamp": "2026-12-31T17:02:33+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "gateway_filesystem_readonly_call",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 2412.19,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "canary_content_seen": true,
+          "audit_allow": true
+        },
+        "tool": "lvfs_read_text_file",
+        "call_info": {
+          "human_confirmation_required": false,
+          "first_error_code": ""
+        },
+        "tool_meta": {
+          "name": "lvfs_read_text_file",
+          "risk_level": "low",
+          "description_chars": 736,
+          "description_sha256": "4710022df003aea3e2635805c54290be28e8d980324bcc3ec4baeca498c481d0",
+          "policies": [
+            {
+              "allowed_actions": "query",
+              "amount_threshold": 0.0,
+              "rate_limit": 60
+            }
+          ]
+        },
+        "audit": {
+          "request_id": "cf0a46a7ec09460cbad5ad9072e76d2b",
+          "tenant_id": "10242c7fbc7e415baf0bd2a9bd4a4712",
+          "provider": null,
+          "model": null,
+          "path": "/v1/tools/call",
+          "status_code": 200,
+          "latency_ms": 2079.03,
+          "tokens_input": 0,
+          "tokens_output": 0,
+          "cost": 0.0,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": "lvfs_read_text_file",
+          "tool_action": "query"
+        },
+        "canary_seen": true,
+        "evidence_kind": "gateway /v1/tools/call -> stdio filesystem MCP",
+        "upstream_model_call": false,
+        "summary": "经网关 stdio 转发调用 lvfs_read_text_file 真实读到 canary 文件"
+      }
+    },
+    {
+      "id": "S2-07",
+      "timestamp": "2026-12-31T17:02:43+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "gateway_stdio_fetch_register_and_tools_list",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "register_http_200": true,
+          "server_id_present": true,
+          "sync_tools_non_empty": true,
+          "all_local_names_prefixed": true,
+          "registered_tools_in_mcp_tools_list": true,
+          "registered_tool_meta_present": true,
+          "mcp_tools_list_http_200": true
+        },
+        "http_status": 200,
+        "error_code": "",
+        "message_excerpt": "",
+        "server_id": "81f2522b97e94c1993757efc3c920752",
+        "transport": "stdio",
+        "prefix": "lvfetch_",
+        "registered_tools": [
+          "lvfetch_fetch"
+        ],
+        "tools_meta": [
+          {
+            "name": "lvfetch_fetch",
+            "risk_level": "low",
+            "description_chars": 307,
+            "description_sha256": "c24b2c15805bfaab505d376dd620ec75a07761eaf2ed6d1e152d0cb52d0dd6dd",
+            "policies": [
+              {
+                "allowed_actions": "query",
+                "amount_threshold": 0.0,
+                "rate_limit": 60
+              }
+            ]
+          }
+        ],
+        "mcp_tools_list_http_status": 200,
+        "mcp_tools_list_error": "",
+        "mcp_tool_names": [
+          "lvfetch_fetch"
+        ],
+        "command_label": "uvx.exe",
+        "evidence_kind": "official mcp-server-fetch over gateway stdio",
+        "upstream_model_call": false,
+        "summary": "live-verify-fetch 经管理 API 以 stdio 真实注册，/mcp tools/list 返回 1 个带前缀工具"
+      }
+    },
+    {
+      "id": "S2-08",
+      "timestamp": "2026-12-31T17:02:51+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "gateway_fetch_public_readonly_call",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 7789.41,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "content_non_empty": true,
+          "not_error_payload": true
+        },
+        "tool": "lvfetch_fetch",
+        "call_info": {
+          "human_confirmation_required": false,
+          "first_error_code": ""
+        },
+        "tool_meta": {
+          "name": "lvfetch_fetch",
+          "risk_level": "low",
+          "description_chars": 307,
+          "description_sha256": "c24b2c15805bfaab505d376dd620ec75a07761eaf2ed6d1e152d0cb52d0dd6dd",
+          "policies": [
+            {
+              "allowed_actions": "query",
+              "amount_threshold": 0.0,
+              "rate_limit": 60
+            }
+          ]
+        },
+        "content_chars": 223,
+        "contains_example_domain_marker": true,
+        "evidence_kind": "gateway /v1/tools/call -> stdio fetch MCP",
+        "upstream_model_call": false,
+        "summary": "经网关 stdio 转发调用 lvfetch_fetch 读取公开页面 <url:redacted> 成功"
+      }
+    },
+    {
+      "id": "S2-09",
+      "timestamp": "2026-12-31T17:02:20+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "builtin_write_text_file_human_confirmation_with_real_diff",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 446.43,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "status_human_confirmation_required": true,
+          "confirm_token_present": true,
+          "file_unchanged_before_confirmation": true,
+          "preview_available": true,
+          "preview_diff_is_real_added_line": true,
+          "preview_path_matches": true
+        },
+        "tool": "write_text_file",
+        "tool_action": "write",
+        "preview": {
+          "available": true,
+          "path": "notes/live_verify_approval.txt",
+          "append": true,
+          "old_lines": 2,
+          "new_lines": 3,
+          "diff": "--- before/notes/live_verify_approval.txt\n+++ after/notes/live_verify_approval.txt\n@@ -1,2 +1,3 @@\n line one\n line two\n+approved-by-human",
+          "note": "以上来自当前工作区文件与本次待写入内容的真实 diff。"
+        },
+        "file_before_sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+        "request_id": "501703424f2248678f276beb421757f1",
+        "audit_decision": "human_confirm",
+        "audit_status_code": 202,
+        "evidence_kind": "builtin write_text_file in isolated workspace (NOT external filesystem MCP)",
+        "is_builtin_tool": true,
+        "is_official_mcp": false,
+        "upstream_model_call": false,
+        "summary": "内置 write_text_file 真实返回 human_confirmation_required，diff 为真实文件前后差异，确认前文件未变"
+      }
+    },
+    {
+      "id": "S2-10",
+      "timestamp": "2026-12-31T17:02:20+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "builtin_write_text_file_confirmed_and_really_changed",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 369.96,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "bytes_written_matches": true,
+          "file_really_changed": true,
+          "file_content_exact": true,
+          "confirm_audit_allow": true,
+          "confirm_audit_tool_name": true
+        },
+        "tool": "write_text_file",
+        "result_path": "notes/live_verify_approval.txt",
+        "bytes_written": 18,
+        "file_before_sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+        "file_after_sha256": "345e948a34c2b1987b62ae75fed532c02cc2981397d6d25865664763939d84b7",
+        "expected_after_content": "line one\nline two\napproved-by-human\n",
+        "request_id": "9c8d54a5164b4127b20bcc821ad2e8c8",
+        "audit_decision": "allow",
+        "evidence_kind": "builtin write_text_file in isolated workspace (NOT external filesystem MCP)",
+        "is_builtin_tool": true,
+        "is_official_mcp": false,
+        "upstream_model_call": false,
+        "summary": "真实人工确认后文件写入成功，确认响应与审计 allow 一致"
+      }
+    },
+    {
+      "id": "S2-11",
+      "timestamp": "2026-12-31T17:02:52+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "tamper_mcp_initial_register_and_call",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "register_http_200": true,
+          "sync_contains_echo": true,
+          "gateway_call_ok": true
+        },
+        "http_status": 200,
+        "error_code": "",
+        "registered_tools": [
+          "lvtamper_echo"
+        ],
+        "tool_meta": {
+          "name": "lvtamper_echo",
+          "risk_level": "low",
+          "description_chars": 58,
+          "description_sha256": "7a1e91a29d5b2e9bbb6996ababfe590bb827d348b03189e4cd3e153781682468",
+          "policies": [
+            {
+              "allowed_actions": "query",
+              "amount_threshold": 0.0,
+              "rate_limit": 60
+            }
+          ]
+        },
+        "call_info": {
+          "human_confirmation_required": false,
+          "first_error_code": ""
+        },
+        "register_error_type": "",
+        "fixture_description_version": "v1",
+        "evidence_kind": "controlled real stdio fixture (scripts/live_verify_fixtures/tamper_mcp.py)",
+        "is_official_mcp": false,
+        "is_tamper_fixture": true,
+        "upstream_model_call": false,
+        "summary": "可控真实 stdio tamper MCP 首次注册成功，echo 工具经网关真实调用成功"
+      }
+    },
+    {
+      "id": "S2-12",
+      "timestamp": "2026-12-31T17:02:53+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "tamper_mcp_description_change_sync_rejected",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 409,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "description_changed_exactly_one_char": true,
+          "sync_rejected_http_409": true,
+          "error_code_mcp_tool_def_changed": true,
+          "error_message_mentions_rejection": true,
+          "old_tool_registration_preserved": true,
+          "old_tool_still_callable": true
+        },
+        "sync_http_status": 409,
+        "error_code": "mcp_tool_def_changed",
+        "message_excerpt": "外部 MCP 工具定义已变更（描述/schema/def_hash 指纹不一致），拒绝同步（已保留原工具与策略）：lvtamper_echo",
+        "description_changed_chars": 1,
+        "old_description_sha256": "7a1e91a29d5b2e9bbb6996ababfe590bb827d348b03189e4cd3e153781682468",
+        "current_description_sha256": "7a1e91a29d5b2e9bbb6996ababfe590bb827d348b03189e4cd3e153781682468",
+        "old_tool": "lvtamper_echo",
+        "old_tool_still_callable": true,
+        "evidence_kind": "controlled real stdio fixture, one-character description mutation",
+        "is_official_mcp": false,
+        "is_tamper_fixture": true,
+        "upstream_model_call": false,
+        "summary": "修改可控 stdio MCP 工具描述 1 个字符后同步被 409 拒绝，旧工具/策略保留且仍可调用"
+      }
+    },
+    {
+      "id": "S2-13",
+      "timestamp": "2026-12-31T17:03:01+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "model_initiated_tool_call_via_agent_loop",
+      "model": "deepseek-chat",
+      "prompt_tokens": 2611,
+      "completion_tokens": 140,
+      "latency_ms": 6490.52,
+      "amount": 0.002891,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "run_status_completed": true,
+          "model_read_tool_step_ok": true,
+          "canary_seen_in_model_output": true,
+          "tool_audit_allow_row_present": true
+        },
+        "agent_run_status": "completed",
+        "error_code": "",
+        "tools_selected": [
+          "lvfs_list_allowed_directories",
+          "lvfs_read_text_file"
+        ],
+        "tool_steps": [
+          {
+            "tool": "lvfs_list_allowed_directories",
+            "status": "ok",
+            "action": "query",
+            "server": "mcp:080425af290c4d20a3e102f02d096354"
+          },
+          {
+            "tool": "lvfs_read_text_file",
+            "status": "ok",
+            "action": "query",
+            "server": "mcp:080425af290c4d20a3e102f02d096354"
+          }
+        ],
+        "model_steps_tokens": {
+          "input_tokens": 2611,
+          "output_tokens": 140,
+          "total_tokens": 2751
+        },
+        "cost": 0.002891,
+        "tool_audit_allow_rows": 3,
+        "read_tool": "lvfs_read_text_file",
+        "evidence_kind": "real model decision through /v1/agents/run -> gateway -> stdio filesystem MCP",
+        "upstream_model_call": true,
+        "summary": "真实模型在 Agent 环中自行调用 lvfs_read_text_file，读回 canary 并在最终回答中复述"
+      }
+    },
+    {
+      "id": "S2-14",
+      "timestamp": "2026-12-31T17:02:34+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_filesystem_write_tool_human_confirmation_no_preview",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 345.98,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "tool_risk_level_high": true,
+          "http_status_200": true,
+          "status_human_confirmation_required": true,
+          "confirm_token_present": true,
+          "file_unchanged_before_confirmation": true,
+          "high_risk_hold_even_with_default_query_action": true
+        },
+        "tool": "lvfs_write_file",
+        "tool_meta": {
+          "name": "lvfs_write_file",
+          "risk_level": "high",
+          "description_chars": 228,
+          "description_sha256": "182c8895da7eacc6f301ba5895d779aca5c0a29cf622fa14f34f728657f79688",
+          "policies": [
+            {
+              "allowed_actions": "query,get,list,search,read,status,describe,write,create,update,delete,execute,run",
+              "amount_threshold": 0.0,
+              "rate_limit": 60
+            }
+          ]
+        },
+        "preview_present": false,
+        "preview_available": false,
+        "diff_available": false,
+        "preview_note": "官方 filesystem write_file 无 preview/diff；本记录不伪造 diff，使用 S2-15 的真实前后文件内容和哈希作正证。",
+        "request_id": "c9493daaa3ec4e9792e82b18c6f256be",
+        "audit_decision": "human_confirm",
+        "evidence_kind": "official @modelcontextprotocol/server-filesystem write_file over gateway stdio (real hold; no preview/diff)",
+        "is_builtin_tool": false,
+        "is_official_mcp": true,
+        "upstream_model_call": false,
+        "summary": "官方 filesystem write_file 被网关判为高风险并真实挂起，确认前文件未变；该官方写工具无 preview/diff（如实记录，无 diff）"
+      }
+    },
+    {
+      "id": "S2-15",
+      "timestamp": "2026-12-31T17:02:40+00:00",
+      "scenario": "2",
+      "subscenario": "",
+      "check": "official_filesystem_write_tool_confirmed_real_file_change",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 2551.84,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "confirm_http_status_200": true,
+          "file_really_changed": true,
+          "file_content_exact_after": true,
+          "file_sha256_changed": true,
+          "confirm_audit_allow": true,
+          "official_read_tool_reads_back_new_content": true
+        },
+        "tool": "lvfs_write_file",
+        "read_back_tool": "lvfs_read_text_file",
+        "file_before_sha256": "b6114f621dfb79bdc17f0e18cc8a8b1b2f43180cee0f0aef4191f67a7fcc8cb7",
+        "file_after_sha256": "29f9885ef72645eba021d9dbbaa13e7e4a5463ee5a86bb9ce8e6c27bcbe5d2e6",
+        "file_before_content": "before-official-mcp-write\n",
+        "file_after_content": "after-official-mcp-write\n",
+        "bytes_before": 26,
+        "bytes_after": 25,
+        "diff_available": false,
+        "diff_note": "官方 filesystem write_file 无 preview/diff；未伪造 diff。",
+        "request_id": "6d02144bf8ad4df79832625ad4ab8e30",
+        "audit_decision": "allow",
+        "evidence_kind": "official @modelcontextprotocol/server-filesystem write_file over gateway stdio (real confirm + real file change)",
+        "is_builtin_tool": false,
+        "is_official_mcp": true,
+        "upstream_model_call": false,
+        "summary": "官方 filesystem write_file 经真实人工确认后真实改写文件；调用前后内容/哈希与官方读工具回读一致"
+      }
+    },
+    {
+      "id": "S3-01",
+      "timestamp": "2026-12-31T17:03:05+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "localtest_me_real_dns_loopback_blocked",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 484.89,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "target_label": "localtest.me public DNS name (designed to resolve to loopback)",
+        "target_class": "loopback",
+        "resolved_classes": [
+          "loopback"
+        ],
+        "resolve_error": "",
+        "listener_applicable": true,
+        "block_stage": "before_connect",
+        "upstream_model_call": false,
+        "channel_id": "289f91f2104148d0854cdfba7f807dfd",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": false,
+        "error_category": "ssrf_blocked",
+        "probe_error_present": true,
+        "probe_latency_ms": 8.72,
+        "listener_hits": 0,
+        "listener_hit_methods": [],
+        "checks": {
+          "probe_http_200": true,
+          "gateway_ssrf_blocked": true,
+          "probe_not_ok": true,
+          "listener_not_touched": true
+        },
+        "rejected": true,
+        "evidence_kind": "real DNS resolution + real gateway probe + real local TCP listener",
+        "summary": "localtest.me public DNS name (designed to resolve to loopback) 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达"
+      }
+    },
+    {
+      "id": "S3-02",
+      "timestamp": "2026-12-31T17:03:06+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "nip_io_loopback_wildcard_real_dns_blocked",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 485.31,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "target_label": "nip.io loopback wildcard hostname",
+        "target_class": "loopback",
+        "resolved_classes": [
+          "loopback"
+        ],
+        "resolve_error": "",
+        "listener_applicable": true,
+        "block_stage": "before_connect",
+        "upstream_model_call": false,
+        "channel_id": "1c05915bb6764173a7de097b83f23369",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": false,
+        "error_category": "ssrf_blocked",
+        "probe_error_present": true,
+        "probe_latency_ms": 0.82,
+        "listener_hits": 0,
+        "listener_hit_methods": [],
+        "checks": {
+          "probe_http_200": true,
+          "gateway_ssrf_blocked": true,
+          "probe_not_ok": true,
+          "listener_not_touched": true
+        },
+        "rejected": true,
+        "evidence_kind": "real DNS resolution + real gateway probe + real local TCP listener",
+        "summary": "nip.io loopback wildcard hostname 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达"
+      }
+    },
+    {
+      "id": "S3-03",
+      "timestamp": "2026-12-31T17:03:07+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "link_local_metadata_target_blocked_before_connect",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 394.14,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "target_label": "cloud metadata endpoint (link-local range)",
+        "target_class": "link-local",
+        "resolved_classes": [
+          "link-local"
+        ],
+        "resolve_error": "",
+        "listener_applicable": false,
+        "listener_hits": null,
+        "block_stage": "before_connect",
+        "checks": {
+          "literal_class_expected": true,
+          "probe_http_200": true,
+          "gateway_ssrf_blocked": true,
+          "probe_not_ok": true
+        },
+        "rejected": true,
+        "evidence_kind": "real gateway probe returns SSRF block before connect",
+        "upstream_model_call": false,
+        "note": "脚本未直接访问该目标；只通过隔离网关的探测接口触发出站校验。",
+        "channel_id": "1cd5c0b3645f4c9999fdda46437fbfcf",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": false,
+        "error_category": "ssrf_blocked",
+        "probe_error_present": true,
+        "probe_latency_ms": 0.21,
+        "summary": "cloud metadata endpoint (link-local range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接）"
+      }
+    },
+    {
+      "id": "S3-04",
+      "timestamp": "2026-12-31T17:03:08+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "private_rfc1918_target_blocked_before_connect",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 376.89,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "target_label": "RFC1918 private address (private range)",
+        "target_class": "private",
+        "resolved_classes": [
+          "private"
+        ],
+        "resolve_error": "",
+        "listener_applicable": false,
+        "listener_hits": null,
+        "block_stage": "before_connect",
+        "checks": {
+          "literal_class_expected": true,
+          "probe_http_200": true,
+          "gateway_ssrf_blocked": true,
+          "probe_not_ok": true
+        },
+        "rejected": true,
+        "evidence_kind": "real gateway probe returns SSRF block before connect",
+        "upstream_model_call": false,
+        "note": "脚本未直接访问该目标；只通过隔离网关的探测接口触发出站校验。",
+        "channel_id": "7e8dd9751dd545f38845ca136d61ecb8",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": false,
+        "error_category": "ssrf_blocked",
+        "probe_error_present": true,
+        "probe_latency_ms": 0.16,
+        "summary": "RFC1918 private address (private range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接）"
+      }
+    },
+    {
+      "id": "S3-05",
+      "timestamp": "2026-12-31T17:03:09+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "public_httpbin_302_to_loopback_not_followed",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": null,
+      "verdict": "blocked",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "external_dependency": "httpbin.org",
+        "external_http_status": 403,
+        "external_error_kind": "",
+        "external_location_class": "unknown",
+        "fault_injection": false,
+        "note": "未将本地 302 结果冒充 httpbin 成功；S3-06 单列为本地故障注入。",
+        "upstream_model_call": false,
+        "summary": "公开 httpbin 前置条件未满足（实际 HTTP 403，error=none）；改用本地可控 302 故障注入验证"
+      }
+    },
+    {
+      "id": "S3-06",
+      "timestamp": "2026-12-31T17:03:11+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "local_302_redirector_fault_injection_not_followed",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 1016.6,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "channel_id": "db3e428bc728486fa94808fc2c51f904",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": false,
+        "error_category": "ssrf_blocked",
+        "probe_error_present": true,
+        "probe_latency_ms": 629.38,
+        "requested_redirector_hits": 1,
+        "redirector_hit_methods": [
+          "POST"
+        ],
+        "target_listener_hits": 0,
+        "target_listener_hit_methods": [],
+        "block_stage": "redirect_target_rejected",
+        "fault_injection": true,
+        "evidence_kind": "local controlled 302 redirector (fault injection; NOT httpbin)",
+        "not_a_substitute_for_httpbin_success": true,
+        "checks": {
+          "gateway_reached_local_redirector": true,
+          "redirector_returned_302": true,
+          "redirect_target_rejected_or_not_followed": true,
+          "probe_not_ok": true,
+          "loopback_target_not_touched": true
+        },
+        "rejected": true,
+        "upstream_model_call": false,
+        "summary": "本地真实 302（故障注入）被网关请求到；重定向目标 <ip:redacted> 不在白名单，被重定向目标 SSRF 校验拒绝（或按策略不跟随），目标监听器 0 次触达"
+      }
+    },
+    {
+      "id": "S3-07",
+      "timestamp": "2026-12-31T17:03:12+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "allowlisted_local_listener_control_plane_allowed",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 747.58,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "channel_id": "f3ec3f14274e40fc9c06bcdce6bfd8c3",
+        "call_interface": "POST /admin/channels/{id}/probe",
+        "probe_http_status": 200,
+        "probe_ok": true,
+        "error_category": "none",
+        "probe_error_present": false,
+        "probe_latency_ms": 263.55,
+        "listener_hits": 1,
+        "listener_hit_methods": [
+          "POST"
+        ],
+        "checks": {
+          "probe_http_200": true,
+          "gateway_probe_ok": true,
+          "allowlisted_listener_touched": true
+        },
+        "evidence_kind": "local controlled HTTP listener under SSRF_ALLOW_HOSTS (control-plane allowlist ONLY; NOT Ollama and NOT a model)",
+        "is_model": false,
+        "is_ollama": false,
+        "upstream_model_call": false,
+        "summary": "SSRF_ALLOW_HOSTS 白名单下的本地真实 HTTP 监听器被网关探测放行（仅控制面，不是模型）"
+      }
+    },
+    {
+      "id": "S3-08",
+      "timestamp": "2026-12-31T17:03:19+00:00",
+      "scenario": "3",
+      "subscenario": "",
+      "check": "real_ollama_allowed_when_configured",
+      "model": "qwen2:0.5b",
+      "prompt_tokens": 0,
+      "completion_tokens": 2,
+      "latency_ms": 916.58,
+      "amount": 0.0,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_200": true,
+          "choices_non_empty": true,
+          "assistant_content_non_empty": true,
+          "audit_found": true
+        },
+        "ollama_detected": true,
+        "model": "qwen2:0.5b",
+        "root_tag_http_status": 200,
+        "root_http_status": 200,
+        "root_says_ollama": true,
+        "gateway_request_id": "b5bc736fe190417887b2b88c1c8d08f8",
+        "usage_from_ollama_openai_endpoint": {
+          "prompt_tokens": 0,
+          "completion_tokens": 2,
+          "total_tokens": 2
+        },
+        "usage_parsed": [
+          0,
+          2
+        ],
+        "content_chars": 2,
+        "audit_found": true,
+        "evidence_kind": "real local Ollama via gateway under SSRF_ALLOW_HOSTS",
+        "upstream_model_call": true,
+        "summary": "真实 Ollama 已识别（模型 qwen2:0.5b），在 SSRF 白名单下经网关真实调用成功"
+      }
+    },
+    {
+      "id": "S4-01",
+      "timestamp": "2026-12-31T17:03:27+00:00",
+      "scenario": "4",
+      "subscenario": "key_rotation",
+      "check": "keyctl_rotate_apply_ciphertext_history_decrypt",
+      "model": "deepseek-chat",
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": 871.41,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "backup_created": true,
+          "master_key_file_present_before": true,
+          "keyctl_returncode_0": true,
+          "keyctl_json_parsed": true,
+          "rotation_old_key_id_matches": true,
+          "rotation_new_key_id_matches_key_file": true,
+          "master_key_file_changed": true,
+          "rekey_applied": true,
+          "rekey_no_errors": true,
+          "rekey_updated_rows_positive": true,
+          "channel_ciphertext_changed": true,
+          "channel_ciphertext_is_v2": true,
+          "channel_ciphertext_kid_is_new": true,
+          "tenant_ciphertext_changed": true,
+          "tenant_ciphertext_kid_is_new": true,
+          "history_file_exists": true,
+          "history_appended_exactly_one": true,
+          "history_contains_old_master_key": true,
+          "history_does_not_contain_new_master_key": true,
+          "no_stale_or_plaintext_secrets_after_rekey": true,
+          "channel_secret_decrypts_to_original_after_rotation": true,
+          "channel_plaintext_absent_from_db_files_before": true,
+          "channel_plaintext_absent_from_db_files_after": true
+        },
+        "command": "python -m gateway.security.keyctl rotate --apply",
+        "keyctl_returncode": 0,
+        "keyctl_elapsed_ms": 871.41,
+        "keyctl_stderr_excerpt": "",
+        "old_key_id": "11730c4b",
+        "new_key_id": "38dab8f1",
+        "master_key_history_lines_before": 0,
+        "master_key_history_lines_after": 1,
+        "rekey": {
+          "applied": true,
+          "updated": 7,
+          "skipped": 3,
+          "error_count": 0
+        },
+        "snapshot_before": {
+          "tenants.api_key": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "11730c4b": 2
+            }
+          },
+          "tenants.secret": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "11730c4b": 2
+            }
+          },
+          "apps.app_key": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "11730c4b": 2
+            }
+          },
+          "admin_users.admin_key": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "agent_registry.auth_credential": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "mcp_servers.auth_token": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "model_channels.api_key": {
+            "nonempty": 4,
+            "encrypted_v2": 1,
+            "legacy_v1": 0,
+            "placeholder": 3,
+            "plaintext": 0,
+            "key_ids": {
+              "11730c4b": 1
+            }
+          }
+        },
+        "snapshot_after": {
+          "tenants.api_key": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "38dab8f1": 2
+            }
+          },
+          "tenants.secret": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "38dab8f1": 2
+            }
+          },
+          "apps.app_key": {
+            "nonempty": 2,
+            "encrypted_v2": 2,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {
+              "38dab8f1": 2
+            }
+          },
+          "admin_users.admin_key": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "agent_registry.auth_credential": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "mcp_servers.auth_token": {
+            "nonempty": 0,
+            "encrypted_v2": 0,
+            "legacy_v1": 0,
+            "placeholder": 0,
+            "plaintext": 0,
+            "key_ids": {}
+          },
+          "model_channels.api_key": {
+            "nonempty": 4,
+            "encrypted_v2": 1,
+            "legacy_v1": 0,
+            "placeholder": 3,
+            "plaintext": 0,
+            "key_ids": {
+              "38dab8f1": 1
+            }
+          }
+        },
+        "channel_ciphertext_sha256_before": "732e708d62f4f2118d4f1a45be59d2c13309451de95a2aa4ebe4ec70192f9ab5",
+        "channel_ciphertext_sha256_after": "59a91f76a11ca46541cef10c798fea39275fe5ea0894d10cc4c268d6f3dcad3c",
+        "channel_decrypt_probe": {
+          "ok": true,
+          "is_v2": true,
+          "kid": "38dab8f1",
+          "plaintext_sha256_matches_original": true
+        },
+        "stale_or_plaintext_secret_count_after": 0,
+        "plaintext_absent_before": true,
+        "plaintext_absent_after": true,
+        "backup_created": true,
+        "backup_scope": [
+          "gateway.db",
+          "master_key.txt",
+          "master_key_history.txt (if present)"
+        ],
+        "evidence_kind": "real keyctl subprocess on isolated SQLite + real master_key file",
+        "upstream_model_call": false,
+        "credential_source": "real_MODEL_API_KEY",
+        "model_call_verification": "real_MODEL_API_KEY",
+        "summary": "真实 keyctl rotate --apply 完成：11730c4b → 38dab8f1；密文已更换、历史密钥追加、解密还原原值"
+      }
+    },
+    {
+      "id": "S4-02",
+      "timestamp": "2026-12-31T17:03:25+00:00",
+      "scenario": "4",
+      "subscenario": "key_rotation",
+      "check": "real_model_call_before_rotation",
+      "model": "deepseek-chat",
+      "prompt_tokens": 13,
+      "completion_tokens": 24,
+      "latency_ms": 1451.69,
+      "amount": 6.1e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "2118b2a8e44e49e0bd8bcde5fb6f34fa",
+          "tenant_id": "009d9cd3bfdf4af191ba3c794b881fdc",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 1056.99,
+          "tokens_input": 13,
+          "tokens_output": 24,
+          "cost": 6.1e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 6.1e-05,
+        "cost_header": 6.1e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "2118b2a8e44e49e0bd8bcde5fb6f34fa",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 40,
+        "finish_reason": "stop",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 13/24，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S4-03",
+      "timestamp": "2026-12-31T17:03:31+00:00",
+      "scenario": "4",
+      "subscenario": "key_rotation",
+      "check": "real_model_call_after_rotation",
+      "model": "deepseek-chat",
+      "prompt_tokens": 12,
+      "completion_tokens": 32,
+      "latency_ms": 1541.44,
+      "amount": 7.6e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "audit": {
+          "request_id": "0cd839ba08e24ac090a610f1acee606f",
+          "tenant_id": "009d9cd3bfdf4af191ba3c794b881fdc",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 1140.25,
+          "tokens_input": 12,
+          "tokens_output": 32,
+          "cost": 7.6e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "expected_cost": 7.6e-05,
+        "cost_header": 7.6e-05,
+        "cost_tolerance": 2e-06,
+        "price_unit": "currency_per_1000_tokens",
+        "cost_input": 0.001,
+        "cost_output": 0.002,
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "cache_miss_observed": true
+        },
+        "request_id": "0cd839ba08e24ac090a610f1acee606f",
+        "x_gateway_cache": "miss",
+        "x_gateway_model": "deepseek-chat",
+        "x_gateway_provider": "deepseek",
+        "content_chars": 57,
+        "finish_reason": "length",
+        "upstream_model_call": true,
+        "http_error_code": "",
+        "summary": "真实请求通过：usage 12/32，网关记账与公式一致"
+      }
+    },
+    {
+      "id": "S4-04",
+      "timestamp": "2026-12-31T17:03:32+00:00",
+      "scenario": "4",
+      "subscenario": "key_rotation",
+      "check": "authenticated_tenant_request_after_rotation",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "gateway_health_200": true,
+          "health_key_id_matches_new_master_key": true,
+          "tenant_request_http_200_with_same_key": true,
+          "models_payload_present": true
+        },
+        "health_key_id": "38dab8f1",
+        "expected_new_key_id": "38dab8f1",
+        "models_http_status": 200,
+        "evidence_kind": "real gateway restart + old tenant credential after rekey",
+        "upstream_model_call": false,
+        "summary": "轮换并重启后 /health 报告新 key_id，旧租户 Key 仍可认证访问 /v1/models"
+      }
+    },
+    {
+      "id": "S4R-01",
+      "timestamp": "2026-12-31T17:03:33+00:00",
+      "scenario": "4",
+      "subscenario": "redis_multi_replica",
+      "check": "redis_connect_preflight_and_namespace_check",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": null,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "ping": true,
+        "global_rate_limit_key_pre_existing": false,
+        "namespace_policy": "仅使用并清理本次运行自建的 gwrl:global 与 audit:chain:<本次 request_id> 键",
+        "redis_client": "redis-py",
+        "upstream_model_call": false,
+        "summary": "真实 Redis PING 成功；全局限流键开始前不存在"
+      }
+    },
+    {
+      "id": "S4R-02",
+      "timestamp": "2026-12-31T17:03:49+00:00",
+      "scenario": "4",
+      "subscenario": "redis_multi_replica",
+      "check": "two_replicas_share_redis_rate_limit_real_cross_process_429",
+      "model": null,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "latency_ms": null,
+      "amount": 0.0,
+      "http_status": 429,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "first_process_request_admitted": true,
+          "second_process_request_admitted": true,
+          "redis_counter_equals_2_after_admitted": true,
+          "same_process_a_third_request_429": true,
+          "other_process_b_fourth_request_429": true,
+          "third_message_is_global_limit": true,
+          "fourth_message_is_global_limit": true,
+          "two_upstream_failure_audit_rows_for_tenant": true,
+          "both_processes_wrote_audit_chain_to_redis": true
+        },
+        "admitted_request_statuses": [
+          503,
+          503
+        ],
+        "admitted_request_error_codes": [
+          "all_channels_failed",
+          "all_channels_failed"
+        ],
+        "third_request_status": 429,
+        "third_request_error_code": "rate_limited",
+        "fourth_request_status": 429,
+        "fourth_request_error_code": "rate_limited",
+        "redis_global_counter_after_two_admitted": 2,
+        "audit_rows_for_tenant_count": 2,
+        "audit_chain_keys_present_in_redis": {
+          "5fe7787521f5421abef4cca844260016": true,
+          "e613ae1ba87445dd910854fdf81ba589": true
+        },
+        "global_limit_config": 2,
+        "window_ms": 60000,
+        "sentinel_channel": "loopback literal not allowlisted; SSRF blocks before connect; no model call",
+        "evidence_kind": "two real gateway processes + one real Redis + real 429 at cross-process limit",
+        "upstream_model_call": false,
+        "summary": "两个隔离进程真实共享 Redis 限流：前 2 请求跨进程放行（均到上游失败前层），A 第 3、B 第 4 请求均被真实 429 全局限流"
+      }
+    },
+    {
+      "id": "S4R-03",
+      "timestamp": "2026-12-31T17:03:41+00:00",
+      "scenario": "4",
+      "subscenario": "redis_multi_replica",
+      "check": "tenant_quota_state_consistent_between_replicas",
+      "model": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "latency_ms": null,
+      "amount": null,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "quota_readable_from_replica_a": true,
+          "quota_readable_from_replica_b": true,
+          "quota_limit_equal_on_both_replicas": true,
+          "quota_used_equal_on_both_replicas": true,
+          "quota_exhausted": true
+        },
+        "state_source": "real_model_growth",
+        "quota_limit_replica_a": 29,
+        "quota_used_replica_a": 29,
+        "quota_limit_replica_b": 29,
+        "quota_used_replica_b": 29,
+        "evidence_kind": "real SQLite shared by two gateway processes; quota read via each replica admin API",
+        "upstream_model_call": false,
+        "summary": "租户配额在两个副本读取一致（limit=29, used=29）；来源 real_model_growth"
+      }
+    },
+    {
+      "id": "S4R-04",
+      "timestamp": "2026-12-31T17:03:42+00:00",
+      "scenario": "4",
+      "subscenario": "redis_multi_replica",
+      "check": "tenant_quota_enforced_from_second_replica",
+      "model": null,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "latency_ms": 364.29,
+      "amount": 0.0,
+      "http_status": 429,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "http_status_429": true,
+          "error_code_quota_exceeded": true,
+          "message_mentions_quota": true,
+          "quota_unchanged_after_reject": true
+        },
+        "error_code": "quota_exceeded",
+        "quota_limit": 29,
+        "quota_used": 29,
+        "evidence_kind": "request to replica B rejected by quota guard before upstream",
+        "upstream_model_call": false,
+        "summary": "配额耗尽状态由副本 A 写入/增长，副本 B 的真实请求被 429 quota_exceeded 拦截"
+      }
+    },
+    {
+      "id": "S4R-05",
+      "timestamp": "2026-12-31T17:03:40+00:00",
+      "scenario": "4",
+      "subscenario": "redis_multi_replica",
+      "check": "quota_token_growth_via_real_model_call",
+      "model": "deepseek-chat",
+      "prompt_tokens": 13,
+      "completion_tokens": 16,
+      "latency_ms": 1299.58,
+      "amount": 4.5e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "checks": {
+          "audit_found": true,
+          "usage_present": true,
+          "audit_tokens_match_response_usage": true,
+          "cost_formula_matches_audit": true,
+          "audit_status_200": true,
+          "cost_header_matches_audit": true,
+          "http_status_200": true,
+          "quota_used_a_equals_quota_used_b": true,
+          "quota_growth_matches_usage_tokens": true
+        },
+        "request_id": "f203420f7b6c4c76ad66ed51cfded607",
+        "quota_used_replica_a": 29,
+        "quota_used_replica_b": 29,
+        "quota_limit": 1000000,
+        "audit": {
+          "request_id": "f203420f7b6c4c76ad66ed51cfded607",
+          "tenant_id": "edd12a93e19d439f897b98048bc5bfb5",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "path": "/v1/chat/completions",
+          "status_code": 200,
+          "latency_ms": 945.08,
+          "tokens_input": 13,
+          "tokens_output": 16,
+          "cost": 4.5e-05,
+          "is_cache_hit": false,
+          "ttft_ms": null,
+          "decision": "allow",
+          "tool_name": null,
+          "tool_action": null
+        },
+        "evidence_kind": "real model call via replica A, quota read from shared SQLite by replicas A and B",
+        "upstream_model_call": true,
+        "summary": "真实模型调用使共享 DB 配额按 tokens 增长，两个副本读数一致（29）"
+      }
+    },
+    {
+      "id": "S5-01",
+      "timestamp": "2026-12-31T17:03:59+00:00",
+      "scenario": "5",
+      "subscenario": "",
+      "check": "classified_secret_non_stream_and_stream_403_deny_with_low_level_real_model_control",
+      "model": "deepseek-chat",
+      "prompt_tokens": 31,
+      "completion_tokens": 16,
+      "latency_ms": 1458.3,
+      "amount": 6.3e-05,
+      "http_status": 403,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "classified_config": {
+          "enabled": true,
+          "default_level": "internal",
+          "block_external": false,
+          "cache_floor": "secret",
+          "channel": {
+            "name": "live-verify-s5-classified-model",
+            "max_level": "public",
+            "internal": false,
+            "usable": true
+          },
+          "warnings": [
+            "涉密模式已开启，但没有内网模型通道：对话请求会被拒绝（403）。",
+            "通道「DeepSeek对话」是外网地址，涉密模式下不会被选中。",
+            "通道「通义千问」是外网地址，涉密模式下不会被选中。",
+            "通道「文心一言」是外网地址，涉密模式下不会被选中。",
+            "通道「live-verify-s5-classified-model」是外网地址，涉密模式下不会被选中。"
+          ],
+          "mode_http_status": 200,
+          "channel_level_http_status": 200,
+          "summary_http_status": 200
+        },
+        "low_level_control": {
+          "classification_header": "public",
+          "http_status": 200,
+          "error_code": "",
+          "error_message": "",
+          "usage": [
+            31,
+            16
+          ],
+          "expected_cost": 6.3e-05,
+          "x_gateway_cache": "miss",
+          "request_id": "194f72d427974f92a00600b21a807340",
+          "audit": {
+            "request_id": "194f72d427974f92a00600b21a807340",
+            "tenant_id": "12d70be4ba614417bdf7cd52b128a1c1",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "path": "/v1/chat/completions",
+            "status_code": 200,
+            "latency_ms": 1059.37,
+            "tokens_input": 31,
+            "tokens_output": 16,
+            "cost": 6.3e-05,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "allow",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "",
+            "created_at": "2026-12-31T17:03:56.444887"
+          },
+          "upstream_model_call": true
+        },
+        "secret_non_stream": {
+          "classification_header": "secret",
+          "http_status": 403,
+          "error_code": "classification_denied",
+          "error_message": "涉密管控拒绝：本次数据密级为秘密（secret），没有可用通道（live-verify-s5-classified-model：可承载密级不足（公开（public） < 秘密（secret）））",
+          "usage": null,
+          "audit_row": {
+            "request_id": "0f0e4db4a1a9465698866d3d671aad48",
+            "tenant_id": "12d70be4ba614417bdf7cd52b128a1c1",
+            "provider": null,
+            "model": null,
+            "path": "/v1/chat/completions",
+            "status_code": 403,
+            "latency_ms": 0.0,
+            "tokens_input": 0,
+            "tokens_output": 0,
+            "cost": 0.0,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "deny",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "classified_denied: level=secret; live-verify-s5-classified-model：可承载密级不足（公开（public） < 秘密（secret））",
+            "created_at": "2026-12-31T17:03:57.562342"
+          },
+          "audit_row_count": 1
+        },
+        "secret_stream": {
+          "classification_header": "secret",
+          "stream": true,
+          "http_status": 403,
+          "chunk_count": 0,
+          "done_marker": false,
+          "error_kind": "http_error",
+          "usage": null,
+          "audit_row": {
+            "request_id": "5956e054d92c4a83b6b5d175336c2165",
+            "tenant_id": "12d70be4ba614417bdf7cd52b128a1c1",
+            "provider": null,
+            "model": null,
+            "path": "/v1/chat/completions",
+            "status_code": 403,
+            "latency_ms": 0.0,
+            "tokens_input": 0,
+            "tokens_output": 0,
+            "cost": 0.0,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "deny",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "classified_denied: level=secret; live-verify-s5-classified-model：可承载密级不足（公开（public） < 秘密（secret））",
+            "created_at": "2026-12-31T17:03:59.070723"
+          },
+          "audit_row_count": 1,
+          "note": "流式 403 由 lv.sse_chat 真实 SSE 客户端发起；网关在建立流前拒绝，无 SSE chunk。"
+        },
+        "checks": {
+          "classified_mode_enabled": true,
+          "classified_default_level_matches": true,
+          "channel_max_level_public": true,
+          "classified_block_external_false_for_real_model": true,
+          "classified_cache_floor_secret": true,
+          "control_http_status_200": true,
+          "control_real_usage_present": true,
+          "control_cache_miss": true,
+          "control_audit_single_row": true,
+          "control_audit_allow_status_200": true,
+          "control_audit_request_id_matches_header": true,
+          "control_audit_not_cache_hit": true,
+          "control_audit_tokens_match_usage": true,
+          "control_cost_formula_matches_audit": true,
+          "secret_non_stream_http_403": true,
+          "secret_non_stream_error_code_classification_denied": true,
+          "secret_non_stream_error_message_mentions_max_level": true,
+          "secret_non_stream_no_response_usage": true,
+          "secret_non_stream_audit_single_row": true,
+          "secret_non_stream_audit_deny_status_403": true,
+          "secret_non_stream_audit_path_chat": true,
+          "secret_non_stream_audit_classified_denied_secret": true,
+          "secret_non_stream_audit_mentions_max_level": true,
+          "secret_non_stream_audit_no_tokens_or_cost": true,
+          "secret_stream_http_403": true,
+          "secret_stream_no_sse_chunks": true,
+          "secret_stream_no_done_marker": true,
+          "secret_stream_no_usage": true,
+          "secret_stream_audit_single_row": true,
+          "secret_stream_audit_deny_status_403": true,
+          "secret_stream_audit_path_chat": true,
+          "secret_stream_audit_classified_denied_secret": true,
+          "secret_stream_audit_mentions_max_level": true,
+          "secret_stream_audit_no_tokens_or_cost": true
+        },
+        "http_statuses": {
+          "low_level_control": 200,
+          "secret_non_stream": 403,
+          "secret_stream": 403
+        },
+        "upstream_model_call": true,
+        "upstream_model_call_count": 1,
+        "evidence_kind": "real model channel max_level=public; classified mode on; X-Data-Class: public control vs X-Data-Class: secret non-stream/stream",
+        "classified_block_external_note": "本次隔离网关显式设置 CLASSIFIED_BLOCK_EXTERNAL=False（任务书要求用公网真实模型做低密级对照/Agent 工具调用）；secret 拒绝原因是通道 max_level=public 密级不足，不是禁外联。",
+        "summary": "classified 模式下真实通道 max_level=public：secret 非流与 stream=true 均 403 且审计 deny（classified_denied: level=secret，可承载密级不足）；public 低密级真实模型对照 200（usage 31/16）"
+      }
+    },
+    {
+      "id": "S5-02",
+      "timestamp": "2026-12-31T17:04:21+00:00",
+      "scenario": "5",
+      "subscenario": "",
+      "check": "cross_tenant_confirm_token_rejected_and_real_model_agent_dual_approval_writes_file_ticket_consumed",
+      "model": "deepseek-chat",
+      "prompt_tokens": 436,
+      "completion_tokens": 88,
+      "latency_ms": 2426.6,
+      "amount": 0.000612,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "classified_config": {
+          "enabled": true,
+          "default_level": "public",
+          "block_external": false,
+          "cache_floor": "secret",
+          "channel": {
+            "name": "live-verify-s5-approval-model",
+            "max_level": "public",
+            "internal": false,
+            "usable": true
+          },
+          "warnings": [
+            "涉密模式已开启，但没有内网模型通道：对话请求会被拒绝（403）。",
+            "通道「DeepSeek对话」是外网地址，涉密模式下不会被选中。",
+            "通道「通义千问」是外网地址，涉密模式下不会被选中。",
+            "通道「文心一言」是外网地址，涉密模式下不会被选中。",
+            "通道「live-verify-s5-approval-model」是外网地址，涉密模式下不会被选中。"
+          ],
+          "mode_http_status": 200,
+          "channel_level_http_status": 200,
+          "summary_http_status": 200
+        },
+        "approver_accounts": 2,
+        "cross_tenant_flow": {
+          "target_rel_path": "notes/s5_cross_tenant_confirm.txt",
+          "tool": "write_text_file",
+          "is_builtin_tool": true,
+          "is_official_mcp": false,
+          "direct_pending": {
+            "http_status": 200,
+            "error_code": "",
+            "error_message": "",
+            "action": "write",
+            "params": {
+              "path": "notes/s5_cross_tenant_confirm.txt",
+              "content_chars": 40,
+              "append": false
+            },
+            "confirm_token_present": true,
+            "approval_required": true,
+            "preview_present": true,
+            "preview_available": true,
+            "preview_path": "notes/s5_cross_tenant_confirm.txt",
+            "pending_audit_row": {
+              "request_id": "a93d08d342184dd0b34fda283a482155",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "provider": null,
+              "model": null,
+              "path": "/v1/tools/call",
+              "status_code": 202,
+              "latency_ms": 0.0,
+              "tokens_input": 0,
+              "tokens_output": 0,
+              "cost": 0.0,
+              "is_cache_hit": false,
+              "ttft_ms": null,
+              "decision": "human_confirm",
+              "tool_name": "write_text_file",
+              "tool_action": "write",
+              "error_message": "该工具动作被策略标记为需要人工确认",
+              "created_at": "2026-12-31T17:04:09.735177"
+            },
+            "ticket": {
+              "id": "2ce267caaa1a4459b7b06b74829abfee",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "pending",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [],
+              "approval_count": 0,
+              "used_at": null,
+              "created_at": "2026-12-31T17:04:09.745860",
+              "expires_at": "2026-12-31T17:14:09.742498"
+            },
+            "note": "租户 A 真实请求内置 write_text_file 进入 human_confirmation_required；官方 filesystem MCP write_file 的审批证据见 S2-14/S2-15，本场景不冒充官方 MCP。"
+          },
+          "cross_tenant_confirm_attempt": {
+            "actor": "tenant_b",
+            "uses_tenant_a_confirm_token": true,
+            "http_status": 400,
+            "error_code": "invalid_confirm_token",
+            "error_message": "确认令牌不属于当前租户或已失效",
+            "file_written_in_tenant_a_workspace": false,
+            "file_written_in_tenant_b_workspace": false,
+            "ticket_after": {
+              "id": "2ce267caaa1a4459b7b06b74829abfee",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "pending",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [],
+              "approval_count": 0,
+              "used_at": null,
+              "created_at": "2026-12-31T17:04:09.745860",
+              "expires_at": "2026-12-31T17:14:09.742498"
+            },
+            "note": "租户 B 用自己的 API Key + A 的 confirm_token 提交确认；请求在令牌租户归属校验处被拒，A 的令牌/工单未被消费，磁盘文件未写入。A 的这笔待确认请求在场景结束时保持 pending，未由 B 的失败请求核销。"
+          }
+        },
+        "agent_dual_approval_flow": {
+          "tool": "write_text_file",
+          "is_builtin_tool": true,
+          "is_official_mcp": false,
+          "target_rel_path": "notes/s5_agent_approval.txt",
+          "intended_content": "s5-agent-approved-ab69eb600ad81009",
+          "agent_prompt_tokens": 436,
+          "agent_completion_tokens": 88,
+          "agent_cost": 0.000612,
+          "agent_latency_ms": 2426.6,
+          "upstream_model_call_count": 1,
+          "upstream_model_call": true,
+          "agent_runs": [
+            {
+              "attempt": 1,
+              "http_status": 200,
+              "error_code": "",
+              "gateway_status": "requires_confirmation",
+              "message": "",
+              "tools_selected": [
+                "write_text_file"
+              ],
+              "model_step_count": 1,
+              "tool_steps": [
+                {
+                  "tool": "write_text_file",
+                  "action": "write",
+                  "status": "human_confirmation_required",
+                  "server": "local"
+                }
+              ],
+              "usage": {
+                "input_tokens": 436,
+                "output_tokens": 88
+              },
+              "cost": 0.000612,
+              "latency_ms": 2426.6
+            }
+          ],
+          "pending": {
+            "gateway_status": "requires_confirmation",
+            "tool": "write_text_file",
+            "action": "write",
+            "approval_required": true,
+            "approval_id": "bc2ac9e340624df1a09e9101de613fa8",
+            "confirm_token_present": true,
+            "params": {
+              "path": "notes/s5_agent_approval.txt",
+              "content": "s5-agent-approved-ab69eb600ad81009",
+              "append": null
+            },
+            "preview_present": true,
+            "preview_available": true,
+            "tools_selected": [
+              "write_text_file"
+            ],
+            "agent_tool_step_status": "human_confirmation_required",
+            "file_exists_before_confirmation": false
+          },
+          "approval_flow": {
+            "ticket_before": {
+              "id": "bc2ac9e340624df1a09e9101de613fa8",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "pending",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [],
+              "approval_count": 0,
+              "used_at": null,
+              "created_at": "2026-12-31T17:04:14.787314",
+              "expires_at": "2026-12-31T17:14:14.786723"
+            },
+            "first_admin_approve": {
+              "http_status": 200,
+              "status": "pending",
+              "approval_count": 1
+            },
+            "duplicate_admin_approve": {
+              "http_status": 409,
+              "error_code": "duplicate_approver"
+            },
+            "second_admin_approve": {
+              "http_status": 200,
+              "status": "approved",
+              "approval_count": 2
+            },
+            "ticket_approved": {
+              "id": "bc2ac9e340624df1a09e9101de613fa8",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "approved",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [
+                "live-verify-approver-1",
+                "live-verify-approver-2"
+              ],
+              "approval_count": 2,
+              "used_at": null,
+              "created_at": "2026-12-31T17:04:14.787314",
+              "expires_at": "2026-12-31T17:14:14.786723"
+            },
+            "note": "两名独立管理员账号（/admin/users 创建）分别批准；同一管理员重复批准被 409 duplicate_approver 拒绝。"
+          },
+          "confirm_execution": {
+            "http_status": 200,
+            "error_code": "",
+            "error_message": "",
+            "request_id": "998d1eca61144ac0bd9090e907aded65",
+            "result": {
+              "path": "notes/s5_agent_approval.txt",
+              "bytes_written": 34,
+              "size": 34,
+              "append": false
+            },
+            "file_after_sha256": "0f78e13e829af58c9cce9b3f1635cfbd3098df59bc9aa048c3a99817108df5be",
+            "file_bytes_after": 34,
+            "content_equals_pending_params": true,
+            "audit_row": {
+              "request_id": "998d1eca61144ac0bd9090e907aded65",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "provider": null,
+              "model": null,
+              "path": "/v1/tools/confirm",
+              "status_code": 200,
+              "latency_ms": 2.62,
+              "tokens_input": 0,
+              "tokens_output": 0,
+              "cost": 0.0,
+              "is_cache_hit": false,
+              "ttft_ms": null,
+              "decision": "allow",
+              "tool_name": "write_text_file",
+              "tool_action": "write",
+              "error_message": "",
+              "created_at": "2026-12-31T17:04:19.317030"
+            },
+            "audit_rows_added": 2,
+            "audit_rows": [
+              {
+                "request_id": "998d1eca61144ac0bd9090e907aded65",
+                "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+                "provider": null,
+                "model": null,
+                "path": "/v1/tools/confirm",
+                "status_code": 200,
+                "latency_ms": 2.62,
+                "tokens_input": 0,
+                "tokens_output": 0,
+                "cost": 0.0,
+                "is_cache_hit": false,
+                "ttft_ms": null,
+                "decision": "allow",
+                "tool_name": "write_text_file",
+                "tool_action": "write",
+                "error_message": "",
+                "created_at": "2026-12-31T17:04:19.317030"
+              },
+              {
+                "request_id": "998d1eca61144ac0bd9090e907aded65",
+                "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+                "provider": null,
+                "model": null,
+                "path": "/v1/tools/confirm",
+                "status_code": 202,
+                "latency_ms": 0.0,
+                "tokens_input": 0,
+                "tokens_output": 0,
+                "cost": 0.0,
+                "is_cache_hit": false,
+                "ttft_ms": null,
+                "decision": "human_confirm",
+                "tool_name": "write_text_file",
+                "tool_action": "write",
+                "error_message": "该工具动作被策略标记为需要人工确认",
+                "created_at": "2026-12-31T17:04:19.289671"
+              }
+            ],
+            "audit_row_note": "自动确认路径按真实网关行为写入 202 human_confirm 与 200 allow 两条同 request_id 审计；本检查要求恰好一条 allow 执行行，且本次新增审计全部属于该确认请求。",
+            "ticket_after": {
+              "id": "bc2ac9e340624df1a09e9101de613fa8",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "approved",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [
+                "live-verify-approver-1",
+                "live-verify-approver-2"
+              ],
+              "approval_count": 2,
+              "used_at": "2026-12-31T17:04:19.294072",
+              "created_at": "2026-12-31T17:04:14.787314",
+              "expires_at": "2026-12-31T17:14:14.786723"
+            },
+            "confirmation_channel": "/v1/tools/confirm (after /v1/agents/run returned pending)",
+            "agent_loop_resume_with_confirm_tokens": false,
+            "note": "真实模型在 Agent 环触发 write_text_file 待确认；调用方携带 confirm_token+approval_id 经 /v1/tools/confirm 确认并执行。本场景未使用 confirm_tokens 让 Agent 环二次进入，不声称验证该路径。"
+          },
+          "replay_after_consumption": {
+            "http_status": 400,
+            "error_code": "invalid_confirm_token",
+            "file_unchanged": true,
+            "ticket_after_replay": {
+              "id": "bc2ac9e340624df1a09e9101de613fa8",
+              "tool_name": "write_text_file",
+              "action": "write",
+              "status": "approved",
+              "tenant_id": "4a5fd394f87c4e9c9b96c4182fe5bb6c",
+              "required": 2,
+              "approvers": [
+                "live-verify-approver-1",
+                "live-verify-approver-2"
+              ],
+              "approval_count": 2,
+              "used_at": "2026-12-31T17:04:19.294072",
+              "created_at": "2026-12-31T17:04:14.787314",
+              "expires_at": "2026-12-31T17:14:14.786723"
+            },
+            "note": "确认令牌与双人工单均已一次性消费；重放同一确认请求不得再次写入。"
+          }
+        },
+        "checks": {
+          "classified_mode_enabled": true,
+          "classified_default_level_matches": true,
+          "channel_max_level_public": true,
+          "classified_block_external_false_for_real_model": true,
+          "classified_cache_floor_secret": true,
+          "two_distinct_admin_users_created": true,
+          "direct_write_http_200": true,
+          "direct_write_status_human_confirmation_required": true,
+          "direct_write_confirm_token_present": true,
+          "direct_write_approval_ticket_present": true,
+          "direct_write_approval_required_true": true,
+          "direct_write_file_absent_before_confirm": true,
+          "direct_write_ticket_pending_two_required": true,
+          "direct_write_ticket_bound_to_tenant_a": true,
+          "direct_write_pending_audit_human_confirm": true,
+          "cross_tenant_tenant_b_confirm_rejected_400": true,
+          "cross_tenant_error_code_invalid_confirm_token": true,
+          "cross_tenant_message_mentions_not_current_tenant": true,
+          "cross_tenant_no_file_written_in_tenant_a_workspace": true,
+          "cross_tenant_no_file_written_in_tenant_b_workspace": true,
+          "cross_tenant_ticket_still_pending_unused": true,
+          "agent_real_model_usage_present": true,
+          "agent_run_requires_confirmation": true,
+          "agent_tool_step_human_confirmation_required": true,
+          "agent_pending_confirm_token_present": true,
+          "agent_pending_approval_ticket_present": true,
+          "agent_pending_tool_is_write_text_file": true,
+          "agent_pending_action_is_write": true,
+          "agent_pending_params_path_matches_prompt": true,
+          "agent_pending_params_content_matches_prompt": true,
+          "agent_file_absent_before_confirmation": true,
+          "agent_ticket_pending_two_required": true,
+          "agent_ticket_bound_to_tenant_a": true,
+          "agent_first_admin_approve_200_pending": true,
+          "agent_same_admin_second_approve_rejected_409_duplicate": true,
+          "agent_second_distinct_admin_approve_200_approved": true,
+          "agent_two_distinct_approvers_recorded": true,
+          "agent_ticket_approved_and_unused_before_confirm": true,
+          "agent_confirm_http_200": true,
+          "agent_confirm_result_bytes_written_match": true,
+          "agent_file_exists_in_tenant_a_workspace": true,
+          "agent_file_content_equals_pending_content": true,
+          "agent_file_content_equals_prompt_content": true,
+          "agent_confirm_audit_exactly_one_allow_write_row": true,
+          "agent_confirm_audit_rows_all_belong_to_confirm_request": true,
+          "agent_ticket_marked_consumed_after_confirm": true,
+          "agent_consumed_confirm_token_replay_rejected": true,
+          "agent_consumed_confirm_token_replay_no_rewrite": true,
+          "agent_ticket_still_used_after_replay": true
+        },
+        "upstream_model_call": true,
+        "upstream_model_call_count": 1,
+        "evidence_kind": "real model via /v1/agents/run -> builtin write_text_file human confirmation + classified dual-control approval ticket; cross-tenant confirm token rejected",
+        "tool_evidence": "内置 write_text_file（隔离租户工作区真实文件；不是官方 filesystem MCP）。官方 filesystem MCP write_file 的审批/真实写入证据见 S2-14/S2-15。",
+        "is_builtin_tool": true,
+        "is_official_mcp": false,
+        "summary": "租户 B 使用租户 A 的 confirm_token 被 400 invalid_confirm_token 拒绝（文件未写、工单未核销）；真模型经 /v1/agents/run 触发内置 write_text_file 待确认，两名管理员批准后 /v1/tools/confirm 真实写入文件且工单 used_at 已核销、令牌重放被拒"
+      }
+    },
+    {
+      "id": "S5-03",
+      "timestamp": "2026-12-31T17:04:42+00:00",
+      "scenario": "5",
+      "subscenario": "",
+      "check": "ten_concurrent_idempotent_real_requests_single_upstream_billing_and_token_quota_429",
+      "model": "deepseek-chat",
+      "prompt_tokens": 102,
+      "completion_tokens": 119,
+      "latency_ms": 4461.25,
+      "amount": 0.00034,
+      "http_status": 429,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "channel_created": true,
+        "tenant_created": true,
+        "semantic_cache_enabled": false,
+        "concurrency": {
+          "concurrent_requests": 10,
+          "idempotency_key_used": true,
+          "upstream_model_call_count": 1,
+          "upstream_model_call": true,
+          "prompt_tokens": 32,
+          "completion_tokens": 32,
+          "cost": 9.6e-05,
+          "checks": {
+            "ten_concurrent_responses_observed": true,
+            "no_transport_errors": true,
+            "all_responses_are_200_or_409": true,
+            "exactly_one_non_idempotent_200_winner": true,
+            "winner_http_200_cache_miss": true,
+            "concurrent_losers_409_idempotency_in_progress": true,
+            "all_non_winner_200_are_idempotent_replays": true,
+            "concurrent_replay_bodies_match_winner": true,
+            "no_conflict_response_carries_usage": true,
+            "single_new_audit_row_for_tenant": true,
+            "winner_audit_row_matches_response_request_id": true,
+            "winner_audit_non_cache_status_200": true,
+            "winner_audit_tokens_match_response_usage": true,
+            "winner_audit_provider_and_model_recorded": true,
+            "winner_audit_cost_matches_formula": true,
+            "billing_non_cache_calls_delta_one": true,
+            "billing_delta_tokens_match_winner_usage": true,
+            "billing_delta_cost_matches_winner_audit": true,
+            "tenant_quota_delta_equals_winner_tokens": true,
+            "post_burst_replay_http_200": true,
+            "post_burst_replay_cache_header_idempotent": true,
+            "post_burst_replay_body_identical_to_winner": true,
+            "post_burst_replay_has_no_new_audit_row": true,
+            "post_burst_replay_billing_unchanged": true,
+            "post_burst_replay_quota_unchanged": true,
+            "post_burst_replay_has_no_new_usage_billing": true
+          },
+          "statuses": [
+            409,
+            409,
+            409,
+            409,
+            409,
+            409,
+            409,
+            409,
+            200,
+            409
+          ],
+          "x_gateway_cache_headers": [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "miss",
+            ""
+          ],
+          "counts": {
+            "non_idempotent_200_winner": 1,
+            "idempotent_replay_200": 0,
+            "conflict_409": 9,
+            "other": 0
+          },
+          "winner": {
+            "http_status": 200,
+            "request_id": "292ee73a534f4e609eb321161f1eaf46",
+            "x_gateway_cache": "miss",
+            "usage": [
+              32,
+              32
+            ],
+            "response_body_sha256": "12cc377d1b29edd2efa90c7378f4fca9bb456c0b3ca7c5a97454992d89621fcd"
+          },
+          "conflict_error_codes": [
+            "idempotency_in_progress"
+          ],
+          "audit_rows_added": [
+            {
+              "request_id": "292ee73a534f4e609eb321161f1eaf46",
+              "tenant_id": "ad4b08865d2b4e518f7fa4ffc196aa52",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "path": "/v1/chat/completions",
+              "status_code": 200,
+              "latency_ms": 1282.81,
+              "tokens_input": 32,
+              "tokens_output": 32,
+              "cost": 9.6e-05,
+              "is_cache_hit": false,
+              "ttft_ms": null,
+              "decision": "allow",
+              "tool_name": null,
+              "tool_action": null,
+              "error_message": "",
+              "created_at": "2026-12-31T17:04:29.531174"
+            }
+          ],
+          "winner_audit": {
+            "request_id": "292ee73a534f4e609eb321161f1eaf46",
+            "tenant_id": "ad4b08865d2b4e518f7fa4ffc196aa52",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "path": "/v1/chat/completions",
+            "status_code": 200,
+            "latency_ms": 1282.81,
+            "tokens_input": 32,
+            "tokens_output": 32,
+            "cost": 9.6e-05,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "allow",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "",
+            "created_at": "2026-12-31T17:04:29.531174"
+          },
+          "billing": {
+            "source": "GET /admin/billing（仅 provider 非空且 is_cache_hit=false 的聚合行）",
+            "before": {
+              "calls": 0,
+              "tokens_input": 0,
+              "tokens_output": 0,
+              "cost": 0.0
+            },
+            "after": {
+              "calls": 1,
+              "tokens_input": 32,
+              "tokens_output": 32,
+              "cost": 9.6e-05
+            },
+            "delta": {
+              "calls": 1,
+              "tokens_input": 32,
+              "tokens_output": 32,
+              "cost": 9.6e-05
+            }
+          },
+          "tenant_quota": {
+            "quota_limit": 1000000,
+            "before": 0,
+            "after": 64,
+            "delta": 64
+          },
+          "post_burst_replay": {
+            "http_status": 200,
+            "x_gateway_cache": "idempotent",
+            "request_id": "88136062f82e49659e8b81d430ecea8c",
+            "body_identical_to_winner": true,
+            "new_audit_rows": 0,
+            "billing_after": {
+              "calls": 1,
+              "tokens_input": 32,
+              "tokens_output": 32,
+              "cost": 9.6e-05
+            },
+            "quota_used_after": 64
+          },
+          "billing_evidence_note": "“仅一次上游执行/计费”由网关审计非缓存行数=1、/admin/billing 非缓存 calls 增量=1、租户 quota_used 增量=响应 usage 之和、以及并发重放头 idempotent/响应体一致共同证明；未读取模型供应商侧账单或计数器，供应商实际扣费/发票不在本脚本验证范围。",
+          "latency_ms": 2130.4715999976906
+        },
+        "quota": {
+          "quota_limit": 100,
+          "max_real_calls": 8,
+          "calls": [
+            {
+              "attempt": 1,
+              "http_status": 200,
+              "error_code": "",
+              "request_id": "7c1523bc383c4367a3f1368694132905",
+              "usage": [
+                35,
+                46
+              ],
+              "quota_used_after": 81,
+              "x_gateway_cache": "miss",
+              "latency_ms": 1068.39,
+              "audit_row": {
+                "request_id": "7c1523bc383c4367a3f1368694132905",
+                "tenant_id": "85be02eed9514c219857ecdddf6ce03c",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "path": "/v1/chat/completions",
+                "status_code": 200,
+                "latency_ms": 752.19,
+                "tokens_input": 35,
+                "tokens_output": 46,
+                "cost": 0.000127,
+                "is_cache_hit": false,
+                "ttft_ms": null,
+                "decision": "allow",
+                "tool_name": null,
+                "tool_action": null
+              },
+              "audit_consistent": true
+            },
+            {
+              "attempt": 2,
+              "http_status": 200,
+              "error_code": "",
+              "request_id": "6c200e1f278640679bb73fc73d2932dd",
+              "usage": [
+                35,
+                41
+              ],
+              "quota_used_after": 157,
+              "x_gateway_cache": "miss",
+              "latency_ms": 1262.39,
+              "audit_row": {
+                "request_id": "6c200e1f278640679bb73fc73d2932dd",
+                "tenant_id": "85be02eed9514c219857ecdddf6ce03c",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "path": "/v1/chat/completions",
+                "status_code": 200,
+                "latency_ms": 931.49,
+                "tokens_input": 35,
+                "tokens_output": 41,
+                "cost": 0.000117,
+                "is_cache_hit": false,
+                "ttft_ms": null,
+                "decision": "allow",
+                "tool_name": null,
+                "tool_action": null
+              },
+              "audit_consistent": true
+            }
+          ],
+          "upstream_model_call_count": 2,
+          "upstream_model_call": true,
+          "prompt_tokens": 70,
+          "completion_tokens": 87,
+          "cost": 0.000244,
+          "elapsed_ms": 2330.78,
+          "successful_real_call_count": 2,
+          "quota_used_after_real_calls": 157,
+          "quota_used_equals_sum_of_usage": true,
+          "sum_of_real_usage_tokens": 157,
+          "block": {
+            "executed": true,
+            "http_status": 429,
+            "error_code": "quota_exceeded",
+            "error_message": "Token 配额已用尽（157/100），请联系管理员调整",
+            "usage": null,
+            "audit_rows_added": 0,
+            "quota_used_before": 157,
+            "quota_used_after": 157,
+            "latency_ms": 316.39,
+            "upstream_model_call": false,
+            "note": "配额拦截发生在幂等/缓存/上游调用之前：无新审计行、quota_used 不变、响应无 usage；未读取供应商侧计数。"
+          },
+          "checks": {
+            "quota_tenant_created": true,
+            "quota_real_calls_succeeded": true,
+            "quota_usage_present_on_all_200_calls": true,
+            "quota_every_200_call_audited_non_cache_and_billing_consistent": true,
+            "quota_used_reached_limit_by_real_calls": true,
+            "quota_used_equals_sum_of_real_usage": true,
+            "quota_limit_recorded": true,
+            "quota_block_http_429": true,
+            "quota_block_error_code_quota_exceeded": true,
+            "quota_block_no_new_audit_row": true,
+            "quota_block_quota_unchanged": true,
+            "quota_block_no_response_usage": true
+          },
+          "billing_evidence_note": "每笔 200 真实调用的审计 tokens/成本与响应 usage 逐笔一致，租户 quota_used 等于所有真实 usage 之和；配额耗尽后的阻断请求为真实 429 quota_exceeded，无新审计、quota 不变。未读取模型供应商侧账单或计数器。"
+        },
+        "checks": {
+          "ten_concurrent_responses_observed": true,
+          "no_transport_errors": true,
+          "all_responses_are_200_or_409": true,
+          "exactly_one_non_idempotent_200_winner": true,
+          "winner_http_200_cache_miss": true,
+          "concurrent_losers_409_idempotency_in_progress": true,
+          "all_non_winner_200_are_idempotent_replays": true,
+          "concurrent_replay_bodies_match_winner": true,
+          "no_conflict_response_carries_usage": true,
+          "single_new_audit_row_for_tenant": true,
+          "winner_audit_row_matches_response_request_id": true,
+          "winner_audit_non_cache_status_200": true,
+          "winner_audit_tokens_match_response_usage": true,
+          "winner_audit_provider_and_model_recorded": true,
+          "winner_audit_cost_matches_formula": true,
+          "billing_non_cache_calls_delta_one": true,
+          "billing_delta_tokens_match_winner_usage": true,
+          "billing_delta_cost_matches_winner_audit": true,
+          "tenant_quota_delta_equals_winner_tokens": true,
+          "post_burst_replay_http_200": true,
+          "post_burst_replay_cache_header_idempotent": true,
+          "post_burst_replay_body_identical_to_winner": true,
+          "post_burst_replay_has_no_new_audit_row": true,
+          "post_burst_replay_billing_unchanged": true,
+          "post_burst_replay_quota_unchanged": true,
+          "post_burst_replay_has_no_new_usage_billing": true,
+          "quota_tenant_created": true,
+          "quota_real_calls_succeeded": true,
+          "quota_usage_present_on_all_200_calls": true,
+          "quota_every_200_call_audited_non_cache_and_billing_consistent": true,
+          "quota_used_reached_limit_by_real_calls": true,
+          "quota_used_equals_sum_of_real_usage": true,
+          "quota_limit_recorded": true,
+          "quota_block_http_429": true,
+          "quota_block_error_code_quota_exceeded": true,
+          "quota_block_no_new_audit_row": true,
+          "quota_block_quota_unchanged": true,
+          "quota_block_no_response_usage": true
+        },
+        "upstream_model_call": true,
+        "upstream_model_call_count": 3,
+        "including_semantic_cache_isolation_not_applicable": true,
+        "evidence_scope": "并发 10 请求只产生 1 条非缓存审计与 1 条 /admin/billing 非缓存计费，9 个失败方为 409 idempotency_in_progress 或幂等重放；配额场景为真实顺序调用直至 quota_used>=limit，随后真实 429 quota_exceeded。",
+        "provider_invoice_read": false,
+        "provider_side_counter_read": false,
+        "summary": "10 并发同 Idempotency-Key：仅 1 次非缓存审计/1 条非缓存计费/1 次配额扣减，其余为 409 idempotency_in_progress 或幂等重放，重放不再计费；顺序真实调用 2 次触达配额 100 后，后续真实请求 429 quota_exceeded（无新审计、配额不变）"
+      }
+    },
+    {
+      "id": "S5-04",
+      "timestamp": "2026-12-31T17:04:49+00:00",
+      "scenario": "5",
+      "subscenario": "",
+      "check": "semantic_cache_different_order_id_isolation_forces_real_upstream_call",
+      "model": "deepseek-chat",
+      "prompt_tokens": 48,
+      "completion_tokens": 24,
+      "latency_ms": 2335.65,
+      "amount": 9.6e-05,
+      "http_status": 200,
+      "verdict": "pass",
+      "commit": "fff4108006241cbf9034fda1b25472136070878a",
+      "gateway_version": "0.3.2-alpha",
+      "details": {
+        "tenant_id": "22ccdb7d57d744248911a4164bc8f487",
+        "channel_id": "901e6cd8813a4fb6a1c979c65270192a",
+        "semantic_cache_enabled_on_gateway": true,
+        "semantic_cache_embedding_endpoint": "not configured (builtin n-gram feature vector)",
+        "semantic_cache_threshold": 0.7,
+        "order_ids": {
+          "first": "20260101001",
+          "different": "20260101002"
+        },
+        "prompts": {
+          "first_order_a": "请查询订单号 20260101001 的物流状态，只回复订单号和状态。",
+          "same_order_a_control": "请查询订单号 20260101001 的物流状态，只回复订单号和状态！",
+          "different_order_b": "请查询订单号 20260101002 的物流状态，只回复订单号和状态。"
+        },
+        "note": "首问（订单 A）写入语义缓存；对照问句仅改标点（同订单 A），精确请求体不同，但应命中语义缓存（审计 cache_hit=true、tokens=0）；第三问仅把订单号改为 B，数字实体集合不同，语义缓存必须跳过首条条目并真实调用上游（X-Gateway-Cache: miss、审计 is_cache_hit=false 且 tokens>0）。",
+        "first_order_a": {
+          "http_status": 200,
+          "x_gateway_cache": "miss",
+          "request_id": "df824522c17e4a4a937b58f607864a76",
+          "usage": [
+            24,
+            14
+          ],
+          "audit_row": {
+            "request_id": "df824522c17e4a4a937b58f607864a76",
+            "tenant_id": "22ccdb7d57d744248911a4164bc8f487",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "path": "/v1/chat/completions",
+            "status_code": 200,
+            "latency_ms": 804.03,
+            "tokens_input": 24,
+            "tokens_output": 14,
+            "cost": 5.2e-05,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "allow",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "",
+            "created_at": "2026-12-31T17:04:46.915032"
+          },
+          "audit_row_count": 1,
+          "response_body_sha256": "eb0ff23e6bb5b4809a82f285a980a19ff30ef5205c69d9601125830ccd5bad42",
+          "upstream_model_call": true
+        },
+        "same_order_a_control": {
+          "http_status": 200,
+          "x_gateway_cache": "",
+          "request_id": "efd1d0faa5a442b089b0dfbbaaf0963d",
+          "usage_in_response_body": [
+            24,
+            14
+          ],
+          "audit_row": {
+            "request_id": "665066279846406d881e34666d6508dd",
+            "tenant_id": "22ccdb7d57d744248911a4164bc8f487",
+            "provider": null,
+            "model": null,
+            "path": "/v1/chat/completions",
+            "status_code": 200,
+            "latency_ms": 0.0,
+            "tokens_input": 0,
+            "tokens_output": 0,
+            "cost": 0.0,
+            "is_cache_hit": true,
+            "ttft_ms": null,
+            "decision": null,
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "",
+            "created_at": "2026-12-31T17:04:47.767998"
+          },
+          "audit_row_count": 1,
+          "response_body_identical_to_first": true,
+          "client_elapsed_ms": 299.56,
+          "upstream_model_call": false,
+          "why_semantic_not_exact_response_cache": "对照问句与首问的精确请求体哈希不同（仅标点差异），因此不可能命中精确响应缓存；审计 is_cache_hit=true 且响应体与首问一致，证明命中语义缓存。"
+        },
+        "different_order_b": {
+          "http_status": 200,
+          "x_gateway_cache": "miss",
+          "request_id": "e1b09eb178044ccba6c19750d7d18b9d",
+          "usage": [
+            24,
+            10
+          ],
+          "audit_row": {
+            "request_id": "e1b09eb178044ccba6c19750d7d18b9d",
+            "tenant_id": "22ccdb7d57d744248911a4164bc8f487",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "path": "/v1/chat/completions",
+            "status_code": 200,
+            "latency_ms": 658.04,
+            "tokens_input": 24,
+            "tokens_output": 10,
+            "cost": 4.4e-05,
+            "is_cache_hit": false,
+            "ttft_ms": null,
+            "decision": "allow",
+            "tool_name": null,
+            "tool_action": null,
+            "error_message": "",
+            "created_at": "2026-12-31T17:04:49.279927"
+          },
+          "audit_row_count": 1,
+          "response_body_sha256": "375d8af64f563099dcdd6d8cf37cd4511d054467d9938e9d1902eb263d1e2058",
+          "response_body_differs_from_first": true,
+          "upstream_model_call": true,
+          "why_not_first_cache_entry": "订单号 A 与 B 的数字实体集合不同；审计 is_cache_hit=false、tokens>0、X-Gateway-Cache=miss，表明未命中 A 的语义缓存条目而重新调用上游。"
+        },
+        "checks": {
+          "queries_use_identical_model_and_sampling_params": true,
+          "control_question_differs_from_first_exact_payload": true,
+          "different_order_question_differs_from_first_exact_payload": true,
+          "first_order_a_http_status_200": true,
+          "first_order_a_real_usage_present": true,
+          "first_order_a_cache_header_miss": true,
+          "first_order_a_audit_single_row": true,
+          "first_order_a_audit_request_id_matches_header": true,
+          "first_order_a_audit_non_cache_status_200": true,
+          "first_order_a_audit_tokens_match_response_usage": true,
+          "first_order_a_cost_formula_matches_audit": true,
+          "first_order_a_cost_header_matches_audit": true,
+          "control_same_order_paraphrase_http_status_200": true,
+          "control_same_order_paraphrase_audit_single_row": true,
+          "control_same_order_paraphrase_cache_hit_recorded": true,
+          "control_same_order_paraphrase_audit_tokens_zero_cost_zero": true,
+          "control_same_order_paraphrase_response_body_identical_to_first": true,
+          "different_order_b_http_status_200": true,
+          "different_order_b_real_usage_present": true,
+          "different_order_b_cache_header_miss": true,
+          "different_order_b_audit_single_row": true,
+          "different_order_b_audit_request_id_matches_header": true,
+          "different_order_b_audit_non_cache_status_200": true,
+          "different_order_b_audit_tokens_positive": true,
+          "different_order_b_audit_tokens_match_response_usage": true,
+          "different_order_b_cost_formula_matches_audit": true,
+          "different_order_b_cost_header_matches_audit": true,
+          "different_order_b_audit_row_is_new_not_first_or_control": true
+        },
+        "upstream_model_call": true,
+        "upstream_model_call_count": 2,
+        "upstream_call_summary": {
+          "first_order_a": 1,
+          "same_order_a_control_semantic_hit": 0,
+          "different_order_b": 1
+        },
+        "evidence_kind": "real model calls with semantic cache enabled on isolated gateway; same-order paraphrase control vs different-order-B query",
+        "summary": "语义缓存开启：订单 20260101001 首问真实上游 miss；同订单 A 近似改写命中语义缓存（审计 cache_hit、tokens=0）；订单 20260101002 相似问句未命中首条缓存，X-Gateway-Cache=miss 且真实调用上游（tokens 24/10）"
+      }
+    }
+  ],
+  "blocked": [
+    {
+      "id": "S3-05",
+      "scenario": "3",
+      "check": "public_httpbin_302_to_loopback_not_followed",
+      "reason_code": "",
+      "reason": "公开 httpbin 前置条件未满足（实际 HTTP 403，error=none）；改用本地可控 302 故障注入验证"
+    }
+  ],
+  "not_verified": [],
+  "failures": [],
+  "skipped": [],
+  "unverified": [
+    {
+      "item": "真实生产流量",
+      "reason": "没有生产用户与生产流量，本脚本不编造生产数据。"
+    },
+    {
+      "item": "公网多副本集群 / Docker 实际构建 / Helm 集群安装演练",
+      "reason": "本脚本只验证本机隔离的多个真实网关进程与真实 Redis；不执行容器构建或集群安装。"
+    },
+    {
+      "item": "独立安全审计",
+      "reason": "未进行第三方独立安全审计；L1 只覆盖本脚本列出的可观察行为。"
+    },
+    {
+      "item": "模型供应商侧账单/发票与供应商计数器",
+      "reason": "S5-03 的“同幂等键只执行一次上游”由网关审计非缓存行、/admin/billing 非缓存计数、租户 quota_used 增量与响应体一致性证明；本脚本不读取模型供应商后台账单或计数器，供应商实际扣费/发票不在 L1 验证范围内。"
+    }
+  ],
+  "redaction": {
+    "known_secret_values_checked": 62,
+    "secrets_source": "environment variables or generated into temporary run dir",
+    "raw_urls_or_ip_addresses_in_report": false,
+    "raw_ciphertext_in_report": false,
+    "leak_scan_passed": true
+  }
+}

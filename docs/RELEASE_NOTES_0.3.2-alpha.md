@@ -1,7 +1,7 @@
 # AI MCP Gateway 0.3.2-alpha — Release Notes
 
 Release date: 2026-12-31
-Code commit: see tag `v0.3.2-alpha` · Tag: `v0.3.2-alpha`
+Code commit: `fff4108` (L1 reports and documentation in follow-up commits) · Tag: `v0.3.2-alpha`
 
 This release follows 0.3.1-alpha with a real-channel onboarding loop,
 concurrency-safe idempotency (non-stream, SSE and tool calls), pre-execution
@@ -77,8 +77,12 @@ credentials, databases, private license material or personal data.
   49 total**, `overall=partial`. Scenario 1 (13/13), 2 (15/15), 4 (9/9) and
   5 (4/4) pass; scenario 3 is 7/8 with only the public `httpbin.org`
   302-to-loopback item blocked (the provider returns HTTP 403 for loopback
-  redirect targets; local 302 fault injection S3-06 passes).
-  S5 real upstream calls: 7.
+  redirect targets; local 302 fault injection S3-06 passes). Report generated
+  at `2026-12-31T17:01:39+00:00` on commit `fff4108`; S5 real upstream calls: 7.
+- L1 strict (`--only all --strict`, saved under `docs/strict/`): same
+  48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total; **exit code 1 solely
+  because S3-05 remains blocked**. All other 48 checks, including S5-01…S5-04,
+  pass.
 - Real onboarding acceptance (`scripts/verify_onboarding.py`, DeepSeek
   `deepseek-chat`): draft channel created disabled → real upstream test OK →
   channel enabled → snippet tool call HTTP 200. Latency 760.5 ms on the reported
@@ -104,6 +108,12 @@ credentials, databases, private license material or personal data.
 - Provider-side billing is not read automatically; S5-03 proves "one upstream
   execution" via gateway audit, `/admin/billing` and quota, not the provider
   invoice.
+- S5-02 uses the built-in `write_text_file` tool (`is_official_mcp=false`) for
+  the real-model Agent dual-approval flow; official filesystem write evidence
+  remains S2-14/S2-15. S5-02 does not claim the “Agent loop re-enters with
+  `confirm_tokens`” path. S5-01 deliberately sets `CLASSIFIED_BLOCK_EXTERNAL=False`
+  so the public low-level real-model control can pass channel admission; the
+  secret deny audit explicitly reports insufficient classification capacity.
 
 ## Upgrade notes
 
