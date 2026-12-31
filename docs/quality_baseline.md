@@ -1,6 +1,6 @@
-# 质量基线与真实验收记录（0.2.0-alpha → 0.3.0-alpha）
+# 质量基线与真实验收记录（0.2.0-alpha → 0.3.1-alpha）
 
-> **最新结论见第八节（0.3.0-alpha，2026-12-31，真实模型 L1：43 pass / 0 fail / 2 blocked）。** 第一至七节为历史记录（0.2.0-alpha 与 2026-12-29 加固副本），不代表当前版本。
+> **最新结论见第九节（0.3.1-alpha，2026-12-31）：L0 740 passed；L1 43 pass / 0 fail / 2 blocked；PostgreSQL 16.16 实库升级、官方 Redis 7 与 Docker 构建 CI 通过。** 第一至八节为历史记录（0.2.0-alpha、2026-12-29 加固副本与 0.3.0-alpha），不代表当前版本。
 
 - 日期：2026-12-28
 - 范围：`main` 分支（`a80efbe` 及后续文档提交），对应版本 `0.2.0-alpha`
@@ -218,7 +218,7 @@ L1（只从当前进程环境变量读取凭据；真实 Key 不要写入仓库�
 
 ---
 
-## 八、2026-12-31 安全加固合入与真实模型 L1（0.3.0-alpha，当前版本）
+## 八、2026-12-31 安全加固合入与真实模型 L1（0.3.0-alpha，历史版本）
 
 ### 8.1 结论
 
@@ -314,3 +314,111 @@ $env:REDIS_URL = "redis://127.0.0.1:6379/0"
 $env:UVX_COMMAND = "C:/path/to/uvx.exe"; $env:NPX_COMMAND = "C:/path/to/npx.cmd"
 .\.gwenv\Scripts\python.exe scripts\live_verify.py --only all
 ```
+
+---
+
+## 九、2026-12-31 PostgreSQL 实库修复、基础设施 CI 与 0.3.1-alpha L1（当前版本）
+
+### 9.1 结论
+
+- 版本：**0.3.1-alpha**，代码提交 `77b505e`；标签 `v0.3.1-alpha`（标签指向包含发布文档的提交）。
+- L0：**740 passed**，总覆盖率 **78.20%**，security **87.08%**，mcp（含 `mcp_bridge.py`）**80.83%**，三项门槛全部 PASS；Ruff、Bandit（中/高危 0）、`pip-audit`、离线冒烟与发布门禁通过。
+- L1：在 commit `77b505e` 上重跑，**43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total，overall=partial**；场景 1（13/13）、场景 2（15/15）、场景 4（9/9）为 **pass**；场景 3 为 partial，仅公网 `httpbin.org` 与真实 Ollama 两项 blocked。
+- PostgreSQL：在隔离的便携 PostgreSQL 16.16 上完成“0.2.0-alpha 建库与种子数据 → 0.3.1-alpha 启动升级”，旧数据保留、新列/列宽生效、管理端与租户认证读写通过、迁移重跑幂等。实测发现并修复了 `approval_tickets.tool_name`、`audit_logs.tool_name` 仍为 `varchar(64)` 的 PostgreSQL 专属缺陷。
+- CI：GitHub Actions run [#6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987) **7/7 jobs success**；新增 `infra`（`postgres:16` + 官方 `redis:7` 服务容器）与 `docker`（真实镜像构建 + 容器 `/health` 冒烟）均通过。
+- Helm：本地 Helm 3.21.3 `lint` 与默认/`values-portable.yaml` 模板渲染通过；**未做 Kubernetes 集群实装**。
+
+### 9.2 PostgreSQL 16.16 实库验证与发现的问题
+
+- 环境：EDB 官方 Windows x64 便携版 PostgreSQL 16.16，隔离数据目录与端口 55432；没有修改系统 PostgreSQL 配置，也没有使用管理员权限。
+- 旧库建立：用 `dfac167`（0.2.0-alpha）源码在空库上执行 `init_db()` + `seed_default()`。迁移前：`tool_registry.name` 为 `varchar(64)`、`approval_tickets.used_at` 不存在；旧数据为 1 租户、2 应用、3 模型通道、7 工具、7 策略。
+- 修复后升级：用 0.3.1-alpha 代码启动后 `/health` 返回 `status=ok, version=0.3.1-alpha`；`tool_registry.name`、`approval_tickets.tool_name`、`audit_logs.tool_name` 均为 `varchar(128)`；`approval_tickets.used_at/tenant_id`、`mcp_servers.transport/command/args_json/env_json/cwd`、`admin_users.password_hash/last_login_at/totp_secret/totp_enabled/tenant_id` 等列已补齐；旧行数与旧工具名保留，旧租户 Key 可被新代码解密（不回显明文）。
+- 管理 API 实测：`GET /admin/tenants` 200；创建租户、应用、修改配额与限流为 200；网关重启后新租户/应用/配额仍存在；租户 Bearer Key 访问 `/v1/models` 200；90 字符工具名可经 `POST /admin/tools` 创建、列表、删除；测试租户经 API 清理。
+- ORM 读写实测：91 字符工具名同时写入 `tool_registry`、`approval_tickets`、`audit_logs` 并读回；`McpServer` 的 stdio 字段、`AgentRegistry` 的 `bound_tools/clearance/tenant_id`、`AuditLog` 的 `operator/task_id/parent_task_id/result_type` 等新列读写正常；重复执行 `init_db()` 保持幂等，测试行已清理。
+- 发现并修复的缺陷：首次用 91 字符外部 MCP 风格工具名写 `approval_tickets` 时，PostgreSQL 报 `StringDataRightTruncation: value too long for type character varying(64)`。根因是 `tool_registry.name` 已扩到 128，但 `approval_tickets.tool_name` 与 `audit_logs.tool_name` 仍为 64；SQLite 不强制 `varchar` 长度，故既有 L0 未暴露。修复内容：两列模型改为 128；PostgreSQL 迁移对三列统一执行 `ALTER COLUMN ... TYPE VARCHAR(128)`；新增回归测试并重新在 PG 上验证成功。
+- 新库冷启动：另建 `gateway_fresh` 库验证 0.3.1 新 schema，生成 18 张表，三列宽度均为 128；重复 `init_db()` 幂等；验证后删除测试库。
+- 测试脚本 `scripts/verify_infra.py` 在本地 PostgreSQL 16.16 与 Memurai 7.2.5（Redis 兼容）上通过：建表/升级后管理 API、租户认证、94/93 字符工具名写入、Redis `SET NX`、Lua 原子 `GET+DEL`、固定窗口 TTL、`INCRBYFLOAT` 与 `KVStore` 选择 Redis 后端均通过。
+
+### 9.3 基础设施 CI 与 Helm
+
+GitHub Actions run [#6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987)（head `77b505e`）7 个 job 全部成功：
+
+| Job | 验证内容 |
+|---|---|
+| `pytest (Python 3.10/3.11/3.12/3.13)` ×4 | 四版本 L0 回归全部通过 |
+| `lint, security, coverage, smoke` | Ruff、Bandit、pip-audit、release gate、冒烟、740 项覆盖率门禁通过 |
+| `PostgreSQL 16 + official Redis 7 integration` | 使用 `postgres:16` 与 `redis:7` 服务容器，运行 `scripts/verify_infra.py`：PG 启动/迁移/管理端/租户认证/长工具名写入，Redis 7 版本断言及锁、Lua、TTL、计数、后端选择 |
+| `docker build + container smoke` | `docker build --pull` 真实构建镜像；启动容器挂载数据卷并等待 `/health`，断言 `status=ok`、`version=0.3.1-alpha`，随后清理容器与卷 |
+
+Helm（本地实跑）：Helm `v3.21.3+g1ad6e68`。`helm lint deploy/helm/ai-gateway` 输出 `1 chart(s) linted, 0 chart(s) failed`（仅提示 icon 建议）；`helm template` 默认 values 成功渲染 5 类资源（PDB、ServiceAccount、Secret、Service、Deployment）；`values-portable.yaml` 成功渲染 PVC 与 SQLite 路径。**未连接真实 Kubernetes 集群，未执行 `helm install`。**
+
+### 9.4 L0 实测（Windows / Python 3.13.9）
+
+| 检查 | 结果 |
+|---|---|
+| `pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing` | **740 passed**（0.3.0 的 738 项 + `tests/test_postgres_schema_compat.py` 2 项） |
+| 总覆盖率 | **78.20%**（8941 / 11434），门槛 ≥75% PASS |
+| security 覆盖率 | **87.08%**（1732 / 1989），门槛 ≥85% PASS |
+| mcp 覆盖率（`gateway/mcp/**` + `gateway/mcp_bridge.py`） | **80.83%**（1417 / 1753），门槛 ≥80% PASS |
+| Ruff | `ruff check gateway tests scripts` All checks passed |
+| Bandit | `bandit -c pyproject.toml -q -r gateway -ll` 退出码 0，中/高危 0 |
+| 依赖审计 | `pip-audit -r requirements.txt` 退出码 0，无已知漏洞 |
+| 离线冒烟 | `scripts/smoke_check.py` 通过，版本 `0.3.1-alpha` |
+| 发布门禁 | 提交后运行 `scripts/check_release.py` 通过；CI quality job 亦通过 |
+
+新增 `tests/test_postgres_schema_compat.py` 检查两件事：`approval_tickets.tool_name` 与 `audit_logs.tool_name` 的模型宽度不小于 `tool_registry.name`（128）；`_pg_migrations()` 确实对三列执行 `ALTER COLUMN ... TYPE VARCHAR(128)`。`.dockerignore`/`.gitignore` 的密钥排除规则和版本号同步由 `tests/test_release_hygiene.py` 覆盖。
+
+### 9.5 L1 实测（commit `77b505e`，真实 DeepSeek API + 官方 MCP）
+
+- 报告：[`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)，commit `77b505e2c1a72d50767bbe1ba0a203168221fd88`，生成时间 `2026-12-31T11:07:49+00:00`，版本 `0.3.1-alpha`。
+- 环境与 0.3.0 相同：Windows、Python 3.13.9、Node v26.15.1、uvx 0.14.0、DeepSeek `deepseek-chat` 真实 API、Memurai Developer 4.1.2（Redis 7.2.5 API 兼容）；L1 隔离 SQLite 与临时密钥。
+- 单价口径仍为 `MODEL_COST_INPUT=0.001`、`MODEL_COST_OUTPUT=0.002`（金额/1000 tokens）；只证明网关记账与供应商 usage × 配置单价一致，**不是供应商账单核对**。
+- 结果：**43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total，overall=partial**；S1 13/13、S2 15/15、S3 6/8、S4 9/9。报告共 14 条记录带真实上游模型调用（S1 10 次 + S2-13 + S4-02/03 + S4R-05）。
+- 关键真值（本轮）：
+  - S1-01 13/32 tokens，金额 0.000077，1322 ms；S1-07 流式 14/33 tokens；S1-09 缓存命中 0/0 tokens、金额 0、238.91 ms；S1-11 幂等重放 0/0；S1-13 真实 429 `quota_exceeded`。
+  - S2-13 真实模型在 Agent 环中自主调用官方 filesystem 读工具：2614/141 tokens，金额 0.002896，11235.51 ms，成功读回 canary。其余官方 fetch/filesystem、人工确认落盘、描述篡改 409 等 14 项通过。
+  - S3：localtest.me / nip.io / 169.254.169.254 / 10.0.0.1 拒绝；本地真实 302 目标拒绝（监听器 0 触达）；localhost 白名单放行；公网 httpbin 与实际网络/服务端行为 blocked；Ollama blocked。
+  - S4：轮换前真实调用 13/24 tokens、金额 0.000061；轮换后 12/30 tokens、金额 0.000072；S4R-05 13/16 tokens、金额 0.000045，共享 DB 配额增长 29，两副本读数一致，副本 B 真实 429。多副本/限流在 Memurai 上完成。
+- 公网 302 诊断：直接探测 `https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com&status_code=302` 与 `httpbingo.org` 同类地址返回 302；将 `url` 指向 `127.0.0.1` 时两者都返回 HTTP 403。因此 S3-05 属于外部服务对“重定向到回环地址”的反 SSRF 策略，不是网关拒绝失败；本地 302 故障注入 S3-06 已独立验证网关的重定向目标校验。
+- 真实 Key 未写入仓库、报告、日志或本文件；报告 URL/IP/Key/Bearer/密文/Windows 路径扫描 0 命中。
+
+### 9.6 仍未验证 / 未闭环（不得写成已通过）
+
+| 项 | 状态 / 原因 |
+|---|---|
+| 真实 Ollama 白名单放行 | 本机无 Ollama；S3-08 blocked。Ollama 官方 release 资产域名在本机 hosts 被指向 127.0.0.1，未能下载；未以 mock 冒充。 |
+| 公网 httpbin 302 | `httpbin.org` 与 `httpbingo.org` 均对 loopback 重定向目标返回 403；S3-05 blocked；本地 302 故障注入另记 S3-06。 |
+| 真实模型供应商账单金额 | 仍未读取 DeepSeek 实际账单；金额是网关按配置测试单价记账的结果。 |
+| Helm 集群实装 | 仅本地 Helm 3.21.3 lint 与 template 渲染通过；无 Kubernetes 集群、未执行 install/upgrade/回滚。 |
+| Docker Compose 全栈 | CI 已验证镜像构建与单容器 `/health`；未执行完整 `docker compose up` 多服务栈。 |
+| 官方 Redis 上的 L1 多副本 | 官方 Redis 7 已由 CI `infra` job 的真实服务容器验证锁/Lua/TTL/计数；L1 场景 4 的多进程轮换/配额仍用 Memurai 4.1.2（Redis 7.2.5 兼容），不是官方 Redis。 |
+| 全量 L1 跑在 PostgreSQL 上 | PostgreSQL 已做 0.2→0.3.1 升级、管理 API/ORM 读写、冷启动与 CI 集成；L1 全场景仍使用隔离 SQLite。 |
+| 生产流量、独立安全审计 | 未执行；不得把 L0、局部 L1 或 CI 等同于生产安全/高可用。 |
+| 多副本状态、A2A/任务挂起、并发/工具级幂等、HTTP MCP 完整会话/SSE、stdio 连接池、外部 MCP diff 预览、租户管理员完整读范围 | 与 8.6 相同，仍未闭环；本轮只补了 PostgreSQL 列宽与基础设施 CI。 |
+| license/integrity 运行期清理、`datetime.utcnow` 警告 | 与 8.6 相同，未在本轮处理。 |
+
+### 9.7 复现命令
+
+```powershell
+# L0 + 覆盖率 + 静态检查（Windows 本地）
+.\.gwenv\Scripts\python.exe -m pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing
+.\.gwenv\Scripts\python.exe scripts\check_coverage.py --json coverage.json
+.\.gwenv\Scripts\python.exe -m ruff check gateway tests scripts
+.\.gwenv\Scripts\python.exe -m bandit -c pyproject.toml -q -r gateway -ll
+.\.gwenv\Scripts\python.exe -m pip_audit -r requirements.txt --progress-spinner off
+.\.gwenv\Scripts\python.exe scripts\smoke_check.py
+```
+
+```powershell
+# 集成脚本（需一次性 PostgreSQL 与 Redis 服务；CI 中使用 postgres:16 / redis:7）
+$env:DATABASE_URL = "postgresql+psycopg://postgres:<password>@127.0.0.1:5432/<disposable_db>"
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"
+.\.gwenv\Scripts\python.exe scripts\verify_infra.py
+
+# Helm 静态验证（helm 3.21.3）
+helm lint deploy/helm/ai-gateway
+helm template ai-gateway deploy/helm/ai-gateway
+helm template ai-gateway deploy/helm/ai-gateway -f deploy/helm/ai-gateway/values-portable.yaml
+```
+
+L1 复现命令与凭据约定见 8.6 与 README；L1 的真实 Key 只从当前进程环境变量读取，不写入仓库、报告或聊天。PostgreSQL 便携环境、临时密钥文件、GitHub 部署密钥与本地测试服务均不属于交付物，已清理。

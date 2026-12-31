@@ -1,8 +1,8 @@
 # AI MCP Gateway · An MCP-aware AI gateway for governed Agent tool use
 
-> **Version 0.3.0-alpha (security hardening + real-model L1 verification)** · MIT License
+> **Version 0.3.1-alpha (PostgreSQL compatibility fix + infrastructure CI)** · MIT License
 >
-> Built on 0.2.0-alpha, this release applies the 2026-12-31 security hardening and completes the first full **live L1 run with a real DeepSeek API key**: real model calls, official MCP servers (including a model-initiated tool call), real key rotation and real Redis multi-instance checks are all backed by actual run records (**43 pass / 0 fail / 2 blocked**). **Public httpbin, Ollama, production traffic, Docker/Helm, real PostgreSQL and independent security audit are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
+> Builds on 0.3.0-alpha (2026-12-31 security hardening + real-model L1). This patch fixes a PostgreSQL schema bug found by a real 0.2.0-alpha → 0.3.1-alpha upgrade run, adds CI jobs for PostgreSQL 16, official Redis 7 and a real Docker image build/container smoke, and re-runs L1 on the new code (**43 pass / 0 fail / 2 blocked**). **Public httpbin redirect-to-loopback (403 at the provider), Ollama, Helm cluster install, Docker Compose full stack, production traffic, independent security audit and provider invoice reconciliation are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
 
 AI MCP Gateway sits between applications/agents and model providers/MCP tool servers. It governs routing, tool authorization, human confirmation, cache isolation, cost, audit and data flow as one auditable chain.
 
@@ -137,7 +137,7 @@ After registration:
 
 ## Quality and testing
 
-Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
+Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) (section 9 is current) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
 
 ### L0 offline regression (guards against regressions, not live evidence)
 
@@ -158,14 +158,14 @@ python -m pip_audit -r requirements.txt --progress-spinner off
 python scripts/check_release.py
 ```
 
-Current L0 baseline (0.3.0-alpha, run locally on Windows / Python 3.13.9, 2026-12-31):
+Current L0 baseline (0.3.1-alpha, run locally on Windows / Python 3.13.9, 2026-12-31):
 
-- **738 passed**: original 200 + 447 low-coverage module regressions + 16 stdio MCP + 37 live-data defect regressions + 15 first-round hardening + 7 second-round hardening + 16 third-round hardening.
-- Coverage: total **77.99%** (8916/11432), `gateway/security` **87.08%** (1732/1989), `gateway/mcp` including `mcp_bridge.py` **80.83%** (1417/1753); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
+- **740 passed**: the 738 tests from 0.3.0-alpha plus 2 PostgreSQL schema-width regression tests.
+- Coverage: total **78.20%** (8941/11434), `gateway/security` **87.08%** (1732/1989), `gateway/mcp` including `mcp_bridge.py` **80.83%** (1417/1753); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
 - Ruff passed; Bandit medium/high = 0; `pip-audit` found no known vulnerabilities; offline smoke passed; release gate passed.
-- GitHub Actions runs Python 3.10/3.11/3.12/3.13 regression plus lint/security/coverage/smoke jobs; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+- GitHub Actions runs Python 3.10/3.11/3.12/3.13 regression, lint/security/coverage/smoke, PostgreSQL 16 + official Redis 7 integration, and Docker build + container smoke (7 jobs); see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [run #6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987).
 
-These tests use temporary SQLite, local mock upstreams and fixtures; they only prove engineering contracts and regressions. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)).
+These tests use temporary SQLite, local mock upstreams and fixtures unless a dedicated CI job states otherwise; they prove engineering contracts and regressions, not production safety. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)); the PostgreSQL migration bug and CI additions are described in [`docs/RELEASE_NOTES_0.3.1-alpha.md`](docs/RELEASE_NOTES_0.3.1-alpha.md).
 
 ### L1 live verification (`scripts/live_verify.py`)
 
@@ -180,24 +180,34 @@ python scripts/live_verify.py --only all               # --strict also exits non
 
 The script starts real gateway subprocesses with temporary SQLite, temporary master/admin keys and a temporary workspace; it never touches the local real database or keys. Missing `MODEL_API_KEY`/`MODEL_BASE_URL`, Redis, Ollama or public 302 prerequisites become `blocked` — **no mocks, no fabricated passes**. Reports are written to [`docs/live_verify_report.json`](docs/live_verify_report.json) / [`docs/live_verify_report.md`](docs/live_verify_report.md) (`--report-dir` overrides; URLs, IPs, paths, keys and ciphertext are redacted).
 
-**Full run on 2026-12-31** (commit `b69d158`, Windows, Python 3.13.9, Node v26.15.1, uvx 0.14.0, Memurai 4.1.2 / Redis 7.2.5 compatible; real model DeepSeek API `deepseek-chat`; configured L1 price 0.001/0.002 per 1000 tokens; full commit and evidence in the report):
+Additional infrastructure checks (CI uses disposable services):
+
+```bash
+python scripts/verify_infra.py    # DATABASE_URL=postgresql+psycopg://... and REDIS_URL=redis://...
+helm lint deploy/helm/ai-gateway
+helm template ai-gateway deploy/helm/ai-gateway
+```
+
+`scripts/verify_infra.py` passed locally against PostgreSQL 16.16 and passed in CI against `postgres:16` and official `redis:7` service containers; Helm 3.21.3 lint and default/portable template rendering passed locally.
+
+**Full run on 2026-12-31** (version `0.3.1-alpha`, commit `77b505e`, generated `2026-12-31T11:07:49+00:00`; Windows, Python 3.13.9, Node v26.15.1, uvx 0.14.0, Memurai 4.1.2 / Redis 7.2.5 compatible; real model DeepSeek API `deepseek-chat`; configured L1 price 0.001/0.002 per 1000 tokens; full commit and evidence in the report):
 
 | Scenario | Result | Real evidence |
 |---|---|---|
-| 1 · Real model channel | **pass** (13/13) | 10 real upstream calls: 6 non-stream, 1 streaming (final usage and billing verified), cache first/second hit (second: 0 tokens, 0 cost, 253 ms), same Idempotency-Key replay (no new billing/upstream call), low-quota tenant second request returns **429 `quota_exceeded`**; usage, audit tokens/cost and `X-Gateway-Cost` reconciled per request |
-| 2 · Real MCP and tool governance | **pass** (15/15) | Official `uvx mcp-server-fetch` and `npx @modelcontextprotocol/server-filesystem` over real stdio; registered through admin API and visible via `/mcp tools/list`; real canary read; official `write_file` hold→confirm→real file write and official read-back (no preview/diff); built-in `write_text_file` real diff + write; 1-character description change rejected with 409; **real model autonomously called the official filesystem read tool in the Agent loop and returned the canary** (2579/124 tokens, cost 0.002827) |
-| 3 · Real DNS / network SSRF | **partial** (6/8) | Real `localtest.me` and `127.0.0.1.nip.io` resolve to loopback and are blocked before connect; `169.254.169.254` and `10.0.0.1` blocked; local real 302 fault injection reaches the redirector while its loopback target is rejected by redirect-target SSRF validation (0 listener hits); `localhost` allowlist control passes; public `httpbin.org` returns HTTP 403 on this network → blocked; no Ollama installed → blocked |
-| 4 · Real key rotation / multi-instance | **pass** (9/9) | Isolated real `master_key.txt` + SQLite: `keyctl rotate --apply` changes key id, appends history, decrypts old values, old tenant key still authenticates after restart; **real model calls before and after rotation succeed** (13/27 and 12/30 tokens, billing matches usage); two real gateway processes share Memurai: 2 requests admitted across processes, then A's 3rd and B's 4th requests get real 429; **a real model call grows shared-DB quota by 29 tokens, both replicas read the same value and replica B rejects with 429 `quota_exceeded`** |
+| 1 · Real model channel | **pass** (13/13) | 10 real upstream calls: 6 non-stream, 1 streaming (final usage and billing verified), cache first/second hit (second: 0 tokens, 0 cost, 239 ms), same Idempotency-Key replay (no new billing/upstream call), low-quota tenant second request returns **429 `quota_exceeded`**; e.g. S1-01 13/32 tokens, cost 0.000077, 1322 ms; S1-07 streaming 14/33 tokens; usage, audit tokens/cost and `X-Gateway-Cost` reconciled per request |
+| 2 · Real MCP and tool governance | **pass** (15/15) | Official `uvx mcp-server-fetch` and `npx @modelcontextprotocol/server-filesystem` over real stdio; registered through admin API and visible via `/mcp tools/list`; real canary read; official `write_file` hold→confirm→real file write and official read-back (no preview/diff); built-in `write_text_file` real diff + write; 1-character description change rejected with 409; **real model autonomously called the official filesystem read tool in the Agent loop and returned the canary** (2614/141 tokens, cost 0.002896) |
+| 3 · Real DNS / network SSRF | **partial** (6/8) | Real `localtest.me` and `127.0.0.1.nip.io` resolve to loopback and are blocked before connect; `169.254.169.254` and `10.0.0.1` blocked; local real 302 fault injection reaches the redirector while its loopback target is rejected by redirect-target SSRF validation (0 listener hits); `localhost` allowlist control passes; public `httpbin.org`/`httpbingo.org` reject redirect-to-loopback with HTTP 403 → blocked; no Ollama installed → blocked |
+| 4 · Real key rotation / multi-instance | **pass** (9/9) | Isolated real `master_key.txt` + SQLite: `keyctl rotate --apply` changes key id, appends history, decrypts old values, old tenant key still authenticates after restart; **real model calls before and after rotation succeed** (13/24 tokens, cost 0.000061; 12/30 tokens, cost 0.000072, both match usage); two real gateway processes share Memurai: 2 requests admitted across processes, then A's 3rd and B's 4th requests get real 429; **a real model call (13/16 tokens) grows shared-DB quota by 29 tokens, both replicas read the same value and replica B rejects with 429 `quota_exceeded`** |
 
 Summary: **43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total, overall=partial**; scenarios 1/2/4 are `pass`, scenario 3 has only 2 blocked items. Key remaining blocked/unverified items:
 
-- Public `httpbin.org` 302 (HTTP 403 from this network; local 302 fault injection is recorded separately); real Ollama allowlist (not installed/configured).
-- Production user traffic, actual Docker build, Helm cluster install, independent security audit, real PostgreSQL upgrade run (migration columns added, but no local PG service); official Redis (Memurai used here).
+- Public `httpbin.org` 302 (both httpbin.org and httpbingo.org return 403 for redirect-to-loopback as anti-SSRF policy; local 302 fault injection is recorded separately); real Ollama allowlist (not installed/configured in this run).
+- Production user traffic, Helm cluster install, Docker Compose full-stack run, independent security audit and provider invoice reconciliation. Docker image build + single-container health and official Redis 7/PostgreSQL 16 service integration are verified by CI run #6; PostgreSQL 16.16 upgrade/read-write was also run locally. L1 scenario 4 still used Memurai (Redis-compatible), and full L1 was not run on PostgreSQL.
 - Provider invoice amount is not read automatically: L1 verifies "provider usage × configured gateway price = gateway recorded cost"; actual billing should be checked in the provider console.
 - Multi-instance consistency currently covers profiles/route versions (shared DB) and handles (kv_store); semantic-cache index, tool_monitor, in-memory rate-limit buckets and circuit-breaker stats remain per process. A2A long chains/task suspension, tool-level idempotency, full Streamable HTTP MCP session/SSE and external MCP write diff preview remain open.
 - `tenant_admin` is read-only by default; some of its read endpoints are not yet fully tenant-filtered, so do not treat it as complete multi-tenant admin RBAC.
 
-See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 8 for reproduction commands. L1 credentials are read only from current process environment variables; do not write them to README, reports or Issues.
+See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 9 for reproduction commands. L1 credentials are read only from current process environment variables; do not write them to README, reports or Issues.
 
 ## Directory layout
 
@@ -206,7 +216,7 @@ gateway/            core gateway: protocol adapters, MCP, security, governance, 
 admin-web/          admin console static pages
 user-web/           personal MCP workbench single page
 tests/              pytest suite (temporary DB + local mock upstreams + fixtures)
-scripts/            smoke check, release gate, coverage gate, live verification
+scripts/            smoke check, release gate, coverage gate, live verification, infrastructure check
 docs/               architecture, API, quality/verification records and security notes
 deploy/             Helm chart and deployment assets
 examples/           usage examples and mock upstream
@@ -225,9 +235,11 @@ docker compose exec gateway cat data/admin_key.txt
 
 Compose generates the admin key and master key on first start and persists them in the `gw-data` volume; do not hardcode default keys in Compose. If exposing beyond localhost, configure TLS, reverse proxy, firewall and key management yourself.
 
+CI builds the Docker image and runs a single-container `/health` smoke test (run [#6](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/52952950987)); the full multi-service `docker compose up` stack was not run in this round.
+
 ### Kubernetes / Helm
 
-The chart is in [`deploy/helm/ai-gateway/`](deploy/helm/ai-gateway/). It injects/generates admin keys via Secrets and supports PostgreSQL, Redis and Ingress options; read its README before production use.
+The chart is in [`deploy/helm/ai-gateway/`](deploy/helm/ai-gateway/). It injects/generates admin keys via Secrets and supports PostgreSQL, Redis and Ingress options; read its README before production use. Helm 3.21.3 `lint` and default/`values-portable.yaml` template rendering passed locally; a real Kubernetes install was not run.
 
 ### TLS
 
@@ -250,7 +262,7 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 
 **Known limitations**
 
-- 0.3.0-alpha is a preview without production load or independent security audit; real model L1 passed with a DeepSeek test key, but httpbin/Ollama, production traffic and some infrastructure remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 8.
+- 0.3.1-alpha is a preview without production load or independent security audit; real model L1 passed with a DeepSeek test key, but httpbin redirect-to-loopback, Ollama, Helm cluster install, Docker Compose full stack, production traffic and provider invoice reconciliation remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 9.
 - The Agent loop is non-streaming with a default step limit of 4 (configurable); personal workbench session history stays in browser localStorage.
 - Exact/semantic caching is on by default; see `docs/personal_mcp_harness.md` for isolation and no-cache rules; audit logs have no automatic retention cleanup yet.
 - Shared multi-instance state only covers profiles/route versions (shared DB), handles (kv_store) and Redis-backed rate limiting when configured; circuit-breaker stats, tool_monitor profiles and semantic-cache index are per process. A2A long-chain delegation, task suspension/resume, full HTTP MCP session/SSE and tool-level idempotency are not complete.
@@ -259,14 +271,14 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 
 ## Documentation
 
-- [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
+- [0.3.1-alpha release notes](docs/RELEASE_NOTES_0.3.1-alpha.md) · [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
 - [Personal MCP Harness](docs/personal_mcp_harness.md): workbench, real tools, request trace and approval preview
 - [API contract](docs/api_contract.md): endpoints, authentication, errors and protocols
 - [AI-native capabilities](docs/ai_native_v13.md): Agent loop, semantic tool recommendation, profiles and feedback
 - [Security upgrade notes](docs/security_upgrade.md): encryption, OAuth, TLS (v1.2)
 - [Security hardening notes](docs/security_hardening_fixes.md), [defect register](docs/defect_register.md), [round-3 hardening notes](docs/security_hardening_round3.md)
 - [Real-model L1 report](docs/live_verify_report.md): item-by-item values for model/MCP/SSRF/rotation/multi-instance
-- [Quality baseline and release record](docs/quality_baseline.md): measured results, fixes and known gaps
+- [Quality baseline and release record](docs/quality_baseline.md): measured results (section 9 current), fixes and known gaps
 - [Helm chart](deploy/helm/ai-gateway/README.md)
 - [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md)
 
@@ -280,4 +292,4 @@ Reproducible Issues and focused Pull Requests are welcome. Read [`CONTRIBUTING.m
 
 [MIT License](LICENSE). Copyright (c) 2026 AI Gateway Contributors.
 
-**Version status**: `0.3.0-alpha` builds on `0.2.0-alpha` (live-verification overhaul) with the 2026-12-31 security hardening and real-model L1 verification; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.
+**Version status**: `0.3.1-alpha` builds on `0.3.0-alpha` (security hardening + real-model L1) with a PostgreSQL schema-width fix, PostgreSQL upgrade verification and PostgreSQL/Redis/Docker CI jobs; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.

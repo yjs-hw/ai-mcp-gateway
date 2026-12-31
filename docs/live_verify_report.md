@@ -1,8 +1,8 @@
 # AI MCP Gateway L1 真实验收报告
 
-- 生成时间（UTC）：`2026-12-31T10:19:49+00:00`
-- Git commit：`b69d158de7fc81228c65506f74b5df43b7ab9c33`（source: git_dir）
-- Gateway 版本：`0.3.0-alpha`
+- 生成时间（UTC）：`2026-12-31T11:07:49+00:00`
+- Git commit：`77b505e2c1a72d50767bbe1ba0a203168221fd88`（source: git_dir）
+- Gateway 版本：`0.3.1-alpha`
 - 判定口径：**L1 只记录真实运行**；`blocked` / `not_verified` 不计为通过；L0 离线测试不是本报告证据。
 - 总体：**partial**；pass=43，fail=0，blocked=2，not_verified=0，total=45；退出码=0（strict=false）
 
@@ -34,66 +34,66 @@
 
 | ID | 判定 | 检查项 | 模型 | 输入/输出 tokens | 金额 | 延迟 ms | HTTP | 证据摘要 |
 |---|---|---|---|---|---|---|---|---|
-| S1-01 | pass | chat_non_stream_01 | deepseek-chat | 13/32 | 0.000077 | 1192.4 | 200 | 真实请求通过：usage 13/32，网关记账与公式一致 |
-| S1-02 | pass | chat_non_stream_02 | deepseek-chat | 13/32 | 0.000077 | 836.9 | 200 | 真实请求通过：usage 13/32，网关记账与公式一致 |
-| S1-03 | pass | chat_non_stream_03 | deepseek-chat | 12/23 | 0.000058 | 678.1 | 200 | 真实请求通过：usage 12/23，网关记账与公式一致 |
-| S1-04 | pass | chat_non_stream_04 | deepseek-chat | 12/30 | 0.000072 | 735.3 | 200 | 真实请求通过：usage 12/30，网关记账与公式一致 |
-| S1-05 | pass | chat_non_stream_05 | deepseek-chat | 12/32 | 0.000076 | 976.6 | 200 | 真实请求通过：usage 12/32，网关记账与公式一致 |
-| S1-06 | pass | chat_non_stream_06 | deepseek-chat | 15/29 | 0.000073 | 657.8 | 200 | 真实请求通过：usage 15/29，网关记账与公式一致 |
-| S1-07 | pass | chat_stream_01 | deepseek-chat | 14/35 | 0.000084 | 1094.8 | 200 | 流式：38 chunks，TTFT 487ms，usage 14/35 |
-| S1-08 | pass | response_cache_first_miss | deepseek-chat | 13/17 | 0.000047 | 669.1 | 200 | 缓存首问为真实上游调用（miss） |
-| S1-09 | pass | response_cache_second_hit | deepseek-chat | 0/0 | 0.000000 | 253.5 | 200 | 缓存命中：X-Gateway-Cache=hit，审计 cache_hit，耗时 669ms→254ms |
-| S1-10 | pass | idempotency_first_call | deepseek-chat | 12/23 | 0.000058 | 796.4 | 200 | 幂等首调真实成功并记入审计/计费 |
-| S1-11 | pass | idempotency_replay_no_new_billing | deepseek-chat | 0/0 | 0.000000 | 253.4 | 200 | 同一 Idempotency-Key 重放返回一致响应，审计与配额均未新增 |
-| S1-12 | pass | quota_tenant_real_call_consumes_quota | deepseek-chat | 11/24 | 0.000059 | 785.8 | 200 | 低配额租户首调真实消耗配额（used=35） |
-| S1-13 | pass | quota_second_request_real_429 | deepseek-chat | 0/0 | 0.000000 | 242.0 | 429 | 配额耗尽后的真实请求被网关以 429 quota_exceeded 拦截 |
+| S1-01 | pass | chat_non_stream_01 | deepseek-chat | 13/32 | 0.000077 | 1322.4 | 200 | 真实请求通过：usage 13/32，网关记账与公式一致 |
+| S1-02 | pass | chat_non_stream_02 | deepseek-chat | 13/32 | 0.000077 | 835.6 | 200 | 真实请求通过：usage 13/32，网关记账与公式一致 |
+| S1-03 | pass | chat_non_stream_03 | deepseek-chat | 12/23 | 0.000058 | 734.2 | 200 | 真实请求通过：usage 12/23，网关记账与公式一致 |
+| S1-04 | pass | chat_non_stream_04 | deepseek-chat | 12/30 | 0.000072 | 919.1 | 200 | 真实请求通过：usage 12/30，网关记账与公式一致 |
+| S1-05 | pass | chat_non_stream_05 | deepseek-chat | 12/18 | 0.000048 | 779.8 | 200 | 真实请求通过：usage 12/18，网关记账与公式一致 |
+| S1-06 | pass | chat_non_stream_06 | deepseek-chat | 15/29 | 0.000073 | 769.1 | 200 | 真实请求通过：usage 15/29，网关记账与公式一致 |
+| S1-07 | pass | chat_stream_01 | deepseek-chat | 14/33 | 0.000080 | 863.0 | 200 | 流式：36 chunks，TTFT 527ms，usage 14/33 |
+| S1-08 | pass | response_cache_first_miss | deepseek-chat | 13/17 | 0.000047 | 882.1 | 200 | 缓存首问为真实上游调用（miss） |
+| S1-09 | pass | response_cache_second_hit | deepseek-chat | 0/0 | 0.000000 | 238.9 | 200 | 缓存命中：X-Gateway-Cache=hit，审计 cache_hit，耗时 882ms→239ms |
+| S1-10 | pass | idempotency_first_call | deepseek-chat | 12/31 | 0.000074 | 932.9 | 200 | 幂等首调真实成功并记入审计/计费 |
+| S1-11 | pass | idempotency_replay_no_new_billing | deepseek-chat | 0/0 | 0.000000 | 238.7 | 200 | 同一 Idempotency-Key 重放返回一致响应，审计与配额均未新增 |
+| S1-12 | pass | quota_tenant_real_call_consumes_quota | deepseek-chat | 11/26 | 0.000063 | 1102.4 | 200 | 低配额租户首调真实消耗配额（used=37） |
+| S1-13 | pass | quota_second_request_real_429 | deepseek-chat | 0/0 | 0.000000 | 236.0 | 429 | 配额耗尽后的真实请求被网关以 429 quota_exceeded 拦截 |
 
 ### 场景 2 · 真实 MCP 与工具治理
 
 | ID | 判定 | 检查项 | 模型 | 输入/输出 tokens | 金额 | 延迟 ms | HTTP | 证据摘要 |
 |---|---|---|---|---|---|---|---|---|
-| S2-01 | pass | official_filesystem_mcp_handshake_tools_list | — | — | — | 1505.6 | — | 官方 filesystem stdio 真实握手 + tools/list：18 tools |
-| S2-02 | pass | official_filesystem_mcp_readonly_call | — | — | — | 9.9 | — | 官方 filesystem stdio 只读调用成功，真实读到 canary 文件内容 |
-| S2-03 | pass | official_fetch_mcp_handshake_tools_list | — | — | — | 1055.1 | — | 官方 fetch stdio 真实握手 + tools/list：1 tools |
-| S2-04 | pass | official_fetch_mcp_public_readonly_call | — | — | — | 3351.2 | — | 官方 fetch 真实读取公开页面 <url:redacted> 成功 |
+| S2-01 | pass | official_filesystem_mcp_handshake_tools_list | — | — | — | 2706.5 | — | 官方 filesystem stdio 真实握手 + tools/list：18 tools |
+| S2-02 | pass | official_filesystem_mcp_readonly_call | — | — | — | 16.8 | — | 官方 filesystem stdio 只读调用成功，真实读到 canary 文件内容 |
+| S2-03 | pass | official_fetch_mcp_handshake_tools_list | — | — | — | 3639.9 | — | 官方 fetch stdio 真实握手 + tools/list：1 tools |
+| S2-04 | pass | official_fetch_mcp_public_readonly_call | — | — | — | 5685.0 | — | 官方 fetch 真实读取公开页面 <url:redacted> 成功 |
 | S2-05 | pass | gateway_stdio_filesystem_register_and_tools_list | — | — | — | — | 200 | live-verify-filesystem 经管理 API 以 stdio 真实注册，/mcp tools/list 返回 18 个带前缀工具 |
-| S2-06 | pass | gateway_filesystem_readonly_call | — | — | 0.000000 | 1886.1 | 200 | 经网关 stdio 转发调用 lvfs_read_text_file 真实读到 canary 文件 |
+| S2-06 | pass | gateway_filesystem_readonly_call | — | — | 0.000000 | 2208.6 | 200 | 经网关 stdio 转发调用 lvfs_read_text_file 真实读到 canary 文件 |
 | S2-07 | pass | gateway_stdio_fetch_register_and_tools_list | — | — | — | — | 200 | live-verify-fetch 经管理 API 以 stdio 真实注册，/mcp tools/list 返回 1 个带前缀工具 |
-| S2-08 | pass | gateway_fetch_public_readonly_call | — | — | 0.000000 | 5194.4 | 200 | 经网关 stdio 转发调用 lvfetch_fetch 读取公开页面 <url:redacted> 成功 |
-| S2-09 | pass | builtin_write_text_file_human_confirmation_with_real_diff | — | — | 0.000000 | 255.3 | 200 | 内置 write_text_file 真实返回 human_confirmation_required，diff 为真实文件前后差异，确认前文件未变 |
-| S2-10 | pass | builtin_write_text_file_confirmed_and_really_changed | — | — | 0.000000 | 254.5 | 200 | 真实人工确认后文件写入成功，确认响应与审计 allow 一致 |
+| S2-08 | pass | gateway_fetch_public_readonly_call | — | — | 0.000000 | 7647.6 | 200 | 经网关 stdio 转发调用 lvfetch_fetch 读取公开页面 <url:redacted> 成功 |
+| S2-09 | pass | builtin_write_text_file_human_confirmation_with_real_diff | — | — | 0.000000 | 262.9 | 200 | 内置 write_text_file 真实返回 human_confirmation_required，diff 为真实文件前后差异，确认前文件未变 |
+| S2-10 | pass | builtin_write_text_file_confirmed_and_really_changed | — | — | 0.000000 | 259.1 | 200 | 真实人工确认后文件写入成功，确认响应与审计 allow 一致 |
 | S2-11 | pass | tamper_mcp_initial_register_and_call | — | — | — | — | 200 | 可控真实 stdio tamper MCP 首次注册成功，echo 工具经网关真实调用成功 |
 | S2-12 | pass | tamper_mcp_description_change_sync_rejected | — | — | — | — | 409 | 修改可控 stdio MCP 工具描述 1 个字符后同步被 409 拒绝，旧工具/策略保留且仍可调用 |
-| S2-13 | pass | model_initiated_tool_call_via_agent_loop | deepseek-chat | 2579/124 | 0.002827 | 5756.2 | 200 | 真实模型在 Agent 环中自行调用 lvfs_read_text_file，读回 canary 并在最终回答中复述 |
-| S2-14 | pass | official_filesystem_write_tool_human_confirmation_no_preview | — | — | 0.000000 | 251.4 | 200 | 官方 filesystem write_file 被网关判为高风险并真实挂起，确认前文件未变；该官方写工具无 preview/diff（如实记录，无 diff） |
-| S2-15 | pass | official_filesystem_write_tool_confirmed_real_file_change | — | — | 0.000000 | 1926.5 | 200 | 官方 filesystem write_file 经真实人工确认后真实改写文件；调用前后内容/哈希与官方读工具回读一致 |
+| S2-13 | pass | model_initiated_tool_call_via_agent_loop | deepseek-chat | 2614/141 | 0.002896 | 11235.5 | 200 | 真实模型在 Agent 环中自行调用 lvfs_read_text_file，读回 canary 并在最终回答中复述 |
+| S2-14 | pass | official_filesystem_write_tool_human_confirmation_no_preview | — | — | 0.000000 | 229.4 | 200 | 官方 filesystem write_file 被网关判为高风险并真实挂起，确认前文件未变；该官方写工具无 preview/diff（如实记录，无 diff） |
+| S2-15 | pass | official_filesystem_write_tool_confirmed_real_file_change | — | — | 0.000000 | 2422.7 | 200 | 官方 filesystem write_file 经真实人工确认后真实改写文件；调用前后内容/哈希与官方读工具回读一致 |
 
 ### 场景 3 · 真实 DNS / 网络 SSRF 防护
 
 | ID | 判定 | 检查项 | 模型 | 输入/输出 tokens | 金额 | 延迟 ms | HTTP | 证据摘要 |
 |---|---|---|---|---|---|---|---|---|
-| S3-01 | pass | localtest_me_real_dns_loopback_blocked | — | — | — | 259.1 | 200 | localtest.me public DNS name (designed to resolve to loopback) 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达 |
-| S3-02 | pass | nip_io_loopback_wildcard_real_dns_blocked | — | — | — | 265.4 | 200 | nip.io loopback wildcard hostname 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达 |
-| S3-03 | pass | link_local_metadata_target_blocked_before_connect | — | — | — | 237.8 | 200 | cloud metadata endpoint (link-local range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接） |
-| S3-04 | pass | private_rfc1918_target_blocked_before_connect | — | — | — | 240.9 | 200 | RFC1918 private address (private range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接） |
+| S3-01 | pass | localtest_me_real_dns_loopback_blocked | — | — | — | 255.4 | 200 | localtest.me public DNS name (designed to resolve to loopback) 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达 |
+| S3-02 | pass | nip_io_loopback_wildcard_real_dns_blocked | — | — | — | 251.3 | 200 | nip.io loopback wildcard hostname 由真实 DNS 解析为 loopback，网关在建立连接前以 SSRF 拒绝，监听器 0 次触达 |
+| S3-03 | pass | link_local_metadata_target_blocked_before_connect | — | — | — | 352.2 | 200 | cloud metadata endpoint (link-local range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接） |
+| S3-04 | pass | private_rfc1918_target_blocked_before_connect | — | — | — | 324.4 | 200 | RFC1918 private address (private range) 在连接前被网关 SSRF 策略拒绝（目标不在脚本监听范围，未观测到出站连接） |
 | S3-05 | blocked | public_httpbin_302_to_loopback_not_followed | — | — | — | — | — | 公开 httpbin 前置条件未满足（实际 HTTP 403，error=none）；改用本地可控 302 故障注入验证 |
-| S3-06 | pass | local_302_redirector_fault_injection_not_followed | — | — | — | 766.9 | 200 | 本地真实 302（故障注入）被网关请求到；重定向目标 <ip:redacted> 不在白名单，被重定向目标 SSRF 校验拒绝（或按策略不跟随），目标监听器 0 次触达 |
-| S3-07 | pass | allowlisted_local_listener_control_plane_allowed | — | — | — | 521.5 | 200 | SSRF_ALLOW_HOSTS 白名单下的本地真实 HTTP 监听器被网关探测放行（仅控制面，不是模型） |
+| S3-06 | pass | local_302_redirector_fault_injection_not_followed | — | — | — | 719.7 | 200 | 本地真实 302（故障注入）被网关请求到；重定向目标 <ip:redacted> 不在白名单，被重定向目标 SSRF 校验拒绝（或按策略不跟随），目标监听器 0 次触达 |
+| S3-07 | pass | allowlisted_local_listener_control_plane_allowed | — | — | — | 497.0 | 200 | SSRF_ALLOW_HOSTS 白名单下的本地真实 HTTP 监听器被网关探测放行（仅控制面，不是模型） |
 | S3-08 | blocked | real_ollama_allowed_when_configured | — | — | — | — | — | 未设置 OLLAMA_BASE_URL，真实 Ollama 放行项 blocked |
 
 ### 场景 4 · 真实密钥轮换、真实库、多副本 Redis
 
 | ID | 判定 | 检查项 | 模型 | 输入/输出 tokens | 金额 | 延迟 ms | HTTP | 证据摘要 |
 |---|---|---|---|---|---|---|---|---|
-| S4-01 | pass | keyctl_rotate_apply_ciphertext_history_decrypt | deepseek-chat | — | — | 597.0 | — | 真实 keyctl rotate --apply 完成：ceb88496 → eb001e1b；密文已更换、历史密钥追加、解密还原原值 |
-| S4-02 | pass | real_model_call_before_rotation | deepseek-chat | 13/27 | 0.000067 | 1485.5 | 200 | 真实请求通过：usage 13/27，网关记账与公式一致 |
-| S4-03 | pass | real_model_call_after_rotation | deepseek-chat | 12/30 | 0.000072 | 1056.3 | 200 | 真实请求通过：usage 12/30，网关记账与公式一致 |
+| S4-01 | pass | keyctl_rotate_apply_ciphertext_history_decrypt | deepseek-chat | — | — | 843.7 | — | 真实 keyctl rotate --apply 完成：cbc998b0 → 8dd84e27；密文已更换、历史密钥追加、解密还原原值 |
+| S4-02 | pass | real_model_call_before_rotation | deepseek-chat | 13/24 | 0.000061 | 2677.5 | 200 | 真实请求通过：usage 13/24，网关记账与公式一致 |
+| S4-03 | pass | real_model_call_after_rotation | deepseek-chat | 12/30 | 0.000072 | 2351.3 | 200 | 真实请求通过：usage 12/30，网关记账与公式一致 |
 | S4-04 | pass | authenticated_tenant_request_after_rotation | — | — | — | — | 200 | 轮换并重启后 /health 报告新 key_id，旧租户 Key 仍可认证访问 /v1/models |
 | S4R-01 | pass | redis_connect_preflight_and_namespace_check | — | — | — | — | — | 真实 Redis PING 成功；全局限流键开始前不存在 |
 | S4R-02 | pass | two_replicas_share_redis_rate_limit_real_cross_process_429 | — | 0/0 | 0.000000 | — | 429 | 两个隔离进程真实共享 Redis 限流：前 2 请求跨进程放行（均到上游失败前层），A 第 3、B 第 4 请求均被真实 429 全局限流 |
 | S4R-03 | pass | tenant_quota_state_consistent_between_replicas | — | — | — | — | 200 | 租户配额在两个副本读取一致（limit=29, used=29）；来源 real_model_growth |
-| S4R-04 | pass | tenant_quota_enforced_from_second_replica | — | 0/0 | 0.000000 | 251.8 | 429 | 配额耗尽状态由副本 A 写入/增长，副本 B 的真实请求被 429 quota_exceeded 拦截 |
-| S4R-05 | pass | quota_token_growth_via_real_model_call | deepseek-chat | 13/16 | 0.000045 | 1010.7 | 200 | 真实模型调用使共享 DB 配额按 tokens 增长，两个副本读数一致（29） |
+| S4R-04 | pass | tenant_quota_enforced_from_second_replica | — | 0/0 | 0.000000 | 253.8 | 429 | 配额耗尽状态由副本 A 写入/增长，副本 B 的真实请求被 429 quota_exceeded 拦截 |
+| S4R-05 | pass | quota_token_growth_via_real_model_call | deepseek-chat | 13/16 | 0.000045 | 2100.3 | 200 | 真实模型调用使共享 DB 配额按 tokens 增长，两个副本读数一致（29） |
 
 ## blocked（未验证：前置条件缺失）
 

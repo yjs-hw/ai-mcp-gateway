@@ -305,3 +305,15 @@
 - `tests/test_security_hardening_round3.py`：16 项，覆盖确认令牌绑定/并发消费、工单动作租户与核销、签名 nonce 顺序、限流租户隔离、双维度预算、语义缓存模型/数字实体隔离、输出密钥掩码、tool_monitor 输出 Schema 与租户隔离、Agent 身份凭证、管理端掩码逻辑。
 - 全量 L0：**738 passed**；覆盖率 total **77.99%**、security **87.08%**、mcp **80.83%**（全部门槛 PASS）。
 - 真实模型 L1（commit `b69d158`）：**43 pass / 0 fail / 2 blocked / 0 not_verified / 45 total，overall=partial**；场景 1/2/4 pass，场景 3 仅 httpbin 403 与 Ollama blocked。
+
+---
+
+## PostgreSQL 实库验证追加项（2026-12-31，0.3.1-alpha，提交 `77b505e`）
+
+真实 PostgreSQL 16.16 升级测试新发现 1 项此前 SQLite 测试未暴露的缺陷：
+
+| 编号 | 状态 | 修复与证据 |
+|---|---|---|
+| 21 长外部 MCP 工具名在 PostgreSQL 上写入复核/审计失败 | 已修复（PG 实跑 + L0 回归） | `tool_registry.name` 已允许 128 字符，但 `approval_tickets.tool_name`、`audit_logs.tool_name` 仍为 `varchar(64)`；PG 上 91 字符工具名写工单触发 `StringDataRightTruncation`。模型两列改为 128，PG 迁移对三列执行 `ALTER COLUMN ... TYPE VARCHAR(128)`，并新增 `tests/test_postgres_schema_compat.py`（2 项）。修复后在 PG 16.16 上完成 91/90 字符工具名写入/管理 API 创建与清理；CI `infra` job 在 `postgres:16` 上再次验证 93/94 字符工具名及五表写入。详见 `docs/quality_baseline.md` 第九节。 |
+
+> 0.3.1-alpha 同时完成本地 Helm 3.21.3 lint/template、GitHub Actions 官方 Redis 7 + PostgreSQL 16 服务集成和真实 Docker 构建/容器冒烟。仍未验证项（Ollama、httpbin loopback 302、Helm 集群实装、Docker Compose 全栈、生产流量、独立审计、供应商账单）见质量基线 9.6，不得写成已通过。

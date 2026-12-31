@@ -4,6 +4,60 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/) for public releases; the first public
 preview is an alpha and may change behavior between alpha releases.
 
+## [0.3.1-alpha] - 2026-12-31
+
+PostgreSQL compatibility fix and real infrastructure verification.
+
+### Fixed
+
+- PostgreSQL long tool names: `approval_tickets.tool_name` and
+  `audit_logs.tool_name` were still `varchar(64)` while `tool_registry.name`
+  allows 128 characters for external MCP tools. On PostgreSQL, approval-ticket
+  and audit writes with 65–128 character names failed with
+  `StringDataRightTruncation`; SQLite did not expose the mismatch. Both columns
+  now use `varchar(128)`, existing PostgreSQL schemas are widened on startup,
+  and regression tests cover the model width and migration statements.
+
+### Added
+
+- `scripts/verify_infra.py`: real PostgreSQL + Redis integration check
+  (gateway startup, admin/tenant HTTP, long-name writes across five tables,
+  Redis `SET NX`, atomic Lua `GET+DEL`, fixed-window `INCR` TTL,
+  `INCRBYFLOAT`, and configured `KVStore` selection).
+- CI `infra` job with `postgres:16` and official `redis:7` service containers.
+- CI `docker` job that builds the image and runs a real container `/health`
+  smoke check.
+- `tests/test_postgres_schema_compat.py` (2 tests).
+- `.dockerignore` and `.gitignore` now exclude `admin_auditor_key.txt`,
+  `model_key*.txt`, `github_token*.txt`, `github_deploy_key*` and
+  `github_known_hosts*`; release hygiene asserts the container exclusions.
+
+### Changed
+
+- Version bumped to `0.3.1-alpha` (MCP client/server info and release hygiene).
+- L1 re-run on commit `77b505e`: **43 pass / 0 fail / 2 blocked / 45 total**;
+  scenarios 1/2/4 pass. Public httpbin redirect-to-loopback returns HTTP 403 at
+  the provider (anti-SSRF policy) and local Ollama was not available.
+- Full L0: **740 passed**; coverage total 78.20%, security 87.08%, mcp 80.83%.
+- Verification in this round: local PostgreSQL 16.16 upgrade from a
+  0.2.0-alpha schema (old rows preserved, columns and widths applied, admin API
+  read/write, migration idempotent); local Helm 3.21.3 lint and template render;
+  GitHub Actions CI run #6 with all 7 jobs passing (Python 3.10–3.13, quality,
+  PostgreSQL 16 + official Redis 7, Docker build + container smoke).
+
+### Remaining / not verified
+
+- Public `httpbin.org` 302 (provider rejects loopback redirect with 403), real
+  Ollama allowlist, Helm cluster install, Docker Compose full-stack run,
+  production traffic, independent security audit and provider invoice
+  reconciliation.
+- Official Redis 7 was verified by the CI integration script/service container;
+  L1 scenario 4 still used Memurai 4.1.2. Full L1 was not run on PostgreSQL.
+- The previously documented multi-instance state gaps, A2A/task suspension,
+  concurrent/tool-level idempotency, Streamable HTTP MCP sessions/SSE, stdio
+  pooling, external MCP write diff preview and complete tenant-admin read
+  scoping remain open.
+
 ## [0.3.0-alpha] - 2026-12-31
 
 Security hardening from the 2026-12-29 defect register plus the first complete
