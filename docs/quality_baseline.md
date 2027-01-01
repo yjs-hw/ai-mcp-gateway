@@ -555,7 +555,7 @@ L1 真实 Key 只从当前进程环境变量读取，不写入仓库、报告或
 - Issue #13（tenant_admin 读范围）：已修复。全局配置/运维只读接口对 tenant_admin 返回 `403 rbac_forbidden`；租户数据接口强制 tenant_id 过滤，未绑定租户的 tenant_admin 被拒绝而非放开全部数据；跨租户任务详情返回 404。
 - Issue #11（MCP 客户端）：HTTP 部分已实现——initialize 握手、`notifications/initialized`、`Mcp-Session-Id`、JSON 与 `text/event-stream` 响应解析、协议版本校验、旧版 JSON-only 兼容；stdio 长连接池与外部写工具 diff 预览仍未实现，Issue #11 保持开放。
 - Issue #10（A2A 长链/任务挂起恢复）与 Issue #12（S3-05 公网 302）仍未闭环；外部环境类（Helm 集群、Docker Compose 全栈、生产流量、独立审计、供应商账单）仍未验证。
-- L1：待本轮复跑后在 11.5 回填；0.3.2-alpha 的基线为 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total（strict 同计数，exit 1 仅因 S3-05）。
+- L1：在提交 `db58176` 上全量非 strict **48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial，exit 0**；strict 全量同计数、exit 1 仅因 S3-05；详见 11.5。
 
 ### 11.2 本轮变更与验收
 
@@ -582,10 +582,13 @@ L1 真实 Key 只从当前进程环境变量读取，不写入仓库、报告或
 - tenant_admin：租户列表/应用/日志/成本/账单/账单 CSV/审计 CSV/审批/Agent/反馈/AI 价值/任务列表与任务详情只返回本租户；跨租户任务详情 404；owner 仍可访问全局视图。
 - HTTP MCP：initialize 会话握手与 `Mcp-Session-Id`；clientInfo 版本；JSON 响应；SSE tools/list 与 tools/call（跳过 progress/message 通知）；旧版空 result fallback；旧版 initialize 方法错误 fallback；不支持协议版本；HTTP 500；无效 SSE；SSE JSON-RPC 错误且 token 脱敏；initialize 后通知错误仍容忍；helper 边界。
 
-### 11.5 L1、CI 与最终门禁（复跑后回填）
+### 11.5 L1、CI 与最终门禁
 
-- 待回填：L1 全量非 strict 与 strict 本轮结果、最终提交/生成时间、Ruff/Bandit/pip-audit/冒烟/发布门禁、GitHub Actions 新 run、Issue #13 关闭与 Issue #11 进度评论。
-- 推送需要 GitHub 临时 Deploy key（用户完成 GitHub Mobile sudo 确认）或短期 PAT；推送后立即删除密钥。
+- L1 全量非 strict：代码提交 `db5817665f6ced0f8494632aa5dcc9499c96ea36`，生成时间 `2027-01-01T04:14:16+00:00`，版本 `0.3.3-alpha`；**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，overall=partial，exit 0**；报告见 [`docs/live_verify_report.json`](live_verify_report.json) / [`docs/live_verify_report.md`](live_verify_report.md)。
+- L1 strict 全量：`--only all --strict --report-dir docs/strict`，同一提交，生成时间 `2027-01-01T04:16:39+00:00`；**48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，exit code 1**；唯一 blocked 为 S3-05；报告见 [`docs/strict/live_verify_report.json`](strict/live_verify_report.json) / [`docs/strict/live_verify_report.md`](strict/live_verify_report.md)。
+- 本轮关键真值（非 strict）：S1-01 13/32 tokens、cost 0.000077、1437 ms；S1-07 流式 14/35 tokens；S1-09 缓存命中 0 tokens、cost 0、252 ms；S2-13 真实模型 Agent 自主调用官方 filesystem 读工具 2613/140 tokens、cost 0.002893、5764 ms；S3-08 真实 Ollama 16/2 tokens；S4 轮换前后 13/27、12/20 tokens，S4R-05 13/16 tokens 且共享配额增长一致；S5-01 public 对照 31/25 tokens、secret 非流/流式均 403；S5-02 437/89 tokens；S5-03 并发 1 次真实上游/1 条非缓存审计/1 次计费、配额耗尽后 429；S5-04 不同订单真实调用 24/10 tokens、总 48/24、cost 0.000096。S5 真实上游调用共 7 次。
+- 静态与卫生：Ruff 通过；Bandit 退出码 0（中/高危 0）；pip-audit 无已知漏洞；`scripts/smoke_check.py` 通过（版本 `0.3.3-alpha`）；`check_release.py` 在最终报告提交后复跑。
+- 待回填：GitHub Actions 新 run（含官方 Redis 7 跨进程步骤）、标签 `v0.3.3-alpha` 与 GitHub Release、Issue #13 关闭与 Issue #11 进度评论。推送需要 GitHub 临时 Deploy key（用户完成 GitHub Mobile sudo 确认）或短期 PAT；推送后立即删除密钥。
 
 ### 11.6 仍未验证 / 未闭环
 

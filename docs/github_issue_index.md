@@ -41,3 +41,9 @@
 - 质量基线：[docs/quality_baseline.md](quality_baseline.md) 第十节；发布说明：[docs/RELEASE_NOTES_0.3.2-alpha.md](RELEASE_NOTES_0.3.2-alpha.md)。
 
 > 说明：历史修复随发布提交直接进入 `main`，Issue 中记录修复 commit 与验收证据；本 PR 用于补齐证据索引与分支/PR 流程。仍未完成的模块保留开放 Issue，不冒充已通过。
+
+## 0.3.3-alpha 进展（commit `db58176`，待推送）
+
+- **Issue #13（tenant_admin 读范围）**：已修复。全局配置/运维只读接口对 tenant_admin 返回 `403 rbac_forbidden`；租户数据接口强制 tenant_id 过滤，缺租户绑定直接拒绝；新增 `tests/test_tenant_admin_read_scope.py` 3 项。L0 769 passed，L1 48 pass / 1 blocked（仅 S3-05）。待推送后更新 GitHub Issue 并关闭。
+- **Issue #11（MCP 客户端）**：HTTP 部分已实现——initialize 握手、`notifications/initialized`、`Mcp-Session-Id`、JSON/SSE 响应解析、协议版本校验、旧版 JSON-only fallback；新增 `tests/test_mcp_http_session.py` 11 项。stdio 长连接池与外部 MCP 写工具 diff 预览仍未实现，Issue 保持开放。
+- 本轮 L1 非 strict 与 strict 均为 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total，strict exit 1 仅因 S3-05；报告见 `docs/live_verify_report.*` 与 `docs/strict/live_verify_report.*`（生成于 2027-01-01，版本 0.3.3-alpha）。
