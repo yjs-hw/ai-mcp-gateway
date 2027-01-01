@@ -80,6 +80,34 @@ def require_admin_write(
     return actor
 
 
+def require_admin_global(actor: dict = Depends(require_admin)) -> dict:
+    """全局只读接口：仅 owner/admin/auditor；tenant_admin 只能访问本租户数据。
+
+    tenant_admin 的写接口已由 require_admin_write 全部拒绝；读接口先收紧
+    全局配置/运维视图，再在租户数据接口强制 tenant_id 过滤（见 _tenant_admin_scope）。
+    """
+    if actor.get("role") == "tenant_admin":
+        raise GatewayError(
+            "没有权限：租户管理员只能访问本租户数据",
+            403, "rbac_forbidden",
+        )
+    return actor
+
+
+def _tenant_admin_scope(actor: dict) -> Optional[str]:
+    """返回 tenant_admin 必须使用的租户过滤值；其他角色返回 None（不限制）。
+
+    未绑定 tenant_id 的 tenant_admin（历史数据或异常账号）必须拒绝，不能因为
+    缺少过滤条件而看到全部租户数据。
+    """
+    if actor.get("role") == "tenant_admin":
+        tenant_id = str(actor.get("tenant_id") or "").strip()
+        if not tenant_id:
+            raise GatewayError("租户管理员未绑定租户", 403, "rbac_forbidden")
+        return tenant_id
+    return None
+
+
 def _mask_secret(value: str) -> str:
     """列表接口脱敏：保留可辨识前缀/尾部，不返回完整凭据。"""
     text = str(value or "")
@@ -263,8 +291,9 @@ def cost_stats(group_by: str = "tenant", hours: int = 24, db: Session = Depends(
     q = db.query(AuditLog).filter(AuditLog.created_at >= since)
     q = q.filter(~AuditLog.path.like("/admin%"))
     actor = db.info.get("actor") or {}
-    if actor.get("role") == "tenant_admin" and actor.get("tenant_id"):
-        q = q.filter(AuditLog.tenant_id == actor["tenant_id"])
+    scope = _tenant_admin_scope(actor)
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
     rows = q.all()
 
     def key_of(row):
@@ -376,7 +405,7 @@ class ToolPolicyIn(BaseModel):
 # ----------------------------------------------------------------------
 # 大盘
 # ----------------------------------------------------------------------
-@admin_router.get("/dashboard", dependencies=[Depends(require_admin)])
+@admin_router.get("/dashboard", dependencies=[Depends(require_admin_global)])
 def dashboard(db: Session = Depends(get_db)):
     return {
         "realtime": metrics.snapshot(),
@@ -392,7 +421,7 @@ def dashboard(db: Session = Depends(get_db)):
     }
 
 
-@admin_router.get("/otel/spans", dependencies=[Depends(require_admin)])
+@admin_router.get("/otel/spans", dependencies=[Depends(require_admin_global)])
 def otel_spans(limit: int = 50):
     """查看最近生成的 OTel GenAI span（进程内缓冲，便于对接 APM 前自检）。"""
     from gateway.monitor import otel_exporter
@@ -400,7 +429,7 @@ def otel_spans(limit: int = 50):
     return otel_exporter.peek(limit=limit)
 
 
-@admin_router.get("/compat", dependencies=[Depends(require_admin)])
+@admin_router.get("/compat", dependencies=[Depends(require_admin_global)])
 def compat_matrix():
     """协议兼容矩阵：给前端/接入文档用的能力发现接口。"""
     from gateway import __version__
@@ -444,7 +473,7 @@ def compat_matrix():
     }
 
 
-@admin_router.get("/security/encryption", dependencies=[Depends(require_admin)])
+@admin_router.get("/security/encryption", dependencies=[Depends(require_admin_global)])
 def security_encryption(db: Session = Depends(get_db)):
     """加密盘点：主密钥指纹、各敏感字段密文/明文数量与是否需 rekey。"""
     from gateway.security.keymgmt import encryption_report
@@ -510,7 +539,7 @@ def security_rotate_tenant_key(tenant_id: str, db: Session = Depends(get_db)):
     }
 
 
-@admin_router.get("/profiles", dependencies=[Depends(require_admin)])
+@admin_router.get("/profiles", dependencies=[Depends(require_admin_global)])
 def list_target_profiles(db: Session = Depends(get_db)):
     """目标群体模式目录 + 能力矩阵（v1.3）。"""
     from gateway import profiles as _profiles
@@ -523,7 +552,7 @@ def list_target_profiles(db: Session = Depends(get_db)):
     }
 
 
-@admin_router.get("/profile", dependencies=[Depends(require_admin)])
+@admin_router.get("/profile", dependencies=[Depends(require_admin_global)])
 def get_target_profile(db: Session = Depends(get_db)):
     from gateway import profiles as _profiles
 
@@ -550,7 +579,7 @@ def apply_target_profile(
     )
 
 
-@admin_router.post("/profile/recommend", dependencies=[Depends(require_admin)])
+@admin_router.post("/profile/recommend", dependencies=[Depends(require_admin_global)])
 def recommend_target_profile(body: dict):
     """按问卷式回答推荐模式（不写库）。"""
     from gateway import profiles as _profiles
@@ -559,9 +588,16 @@ def recommend_target_profile(body: dict):
 
 
 @admin_router.get("/feedback/summary", dependencies=[Depends(require_admin)])
-def feedback_summary(db: Session = Depends(get_db)):
-    """用户反馈聚合：整体评分、最近反馈、按通道平均分（v1.3 反馈自学习）。"""
-    rows = db.query(Feedback).order_by(Feedback.created_at.desc()).limit(200).all()
+def feedback_summary(
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """用户反馈聚合：tenant_admin 仅看本租户；整体评分、最近反馈、按通道平均分。"""
+    scope = _tenant_admin_scope(actor)
+    q = db.query(Feedback)
+    if scope is not None:
+        q = q.filter(Feedback.tenant_id == scope)
+    rows = q.order_by(Feedback.created_at.desc()).limit(200).all()
     if not rows:
         return {"count": 0, "average_rating": None, "by_channel": [], "recent": []}
     by_channel: dict[str, list[int]] = {}
@@ -585,11 +621,19 @@ def feedback_summary(db: Session = Depends(get_db)):
 
 
 @admin_router.get("/ai-value", dependencies=[Depends(require_admin)])
-def ai_value_report(days: int = 7, db: Session = Depends(get_db)):
-    """AI 价值看板：语义缓存节省、模型路由用量、工具治理、Agent 运行与反馈。"""
+def ai_value_report(
+    days: int = 7,
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """AI 价值看板：tenant_admin 仅统计本租户；缓存节省、模型用量、工具治理、Agent 与反馈。"""
     days = max(1, min(int(days or 7), 90))
     cutoff = utcnow() - timedelta(days=days)
-    logs = db.query(AuditLog).filter(AuditLog.created_at >= cutoff).all()
+    scope = _tenant_admin_scope(actor)
+    q = db.query(AuditLog).filter(AuditLog.created_at >= cutoff)
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
+    logs = q.all()
     cache_hits = sum(1 for r in logs if r.is_cache_hit)
     paid_chat = [
         r for r in logs
@@ -622,7 +666,13 @@ def ai_value_report(days: int = 7, db: Session = Depends(get_db)):
         "tool_calls": tool_calls,
         "human_confirmations": sum(1 for r in logs if r.decision == "human_confirm"),
         "agent_runs": sum(1 for r in logs if r.path == "/v1/agents/run"),
-        "feedback_count": db.query(func.count(Feedback.id)).scalar() or 0,
+        "feedback_count": (
+            db.query(func.count(Feedback.id))
+            .filter(Feedback.tenant_id == scope)
+            .scalar()
+            if scope is not None
+            else (db.query(func.count(Feedback.id)).scalar() or 0)
+        ) or 0,
         "top_models": sorted(models.values(), key=lambda m: -m["calls"])[:10],
         "note": "estimated_cache_saving 为按同窗口非缓存请求平均成本估算，仅作运营参考。",
     }
@@ -637,8 +687,9 @@ def list_tenants(
 ):
     """租户列表：租户管理员只看到自己的租户；非 owner/admin 不返回明文 Key。"""
     query = db.query(Tenant)
-    if actor.get("role") == "tenant_admin" and actor.get("tenant_id"):
-        query = query.filter(Tenant.id == actor["tenant_id"])
+    scope = _tenant_admin_scope(actor)
+    if scope is not None:
+        query = query.filter(Tenant.id == scope)
     show_plain = _may_view_plaintext(actor)
     out = []
     for t in query.all():
@@ -712,8 +763,9 @@ def delete_tenant(tenant_id: str, db: Session = Depends(get_db)):
 def list_apps(actor: dict = Depends(require_admin), db: Session = Depends(get_db)):
     """应用列表：tenant_admin 仅见本租户应用；非 owner/admin 不返回明文 app_key。"""
     query = db.query(App)
-    if actor.get("role") == "tenant_admin":
-        query = query.filter(App.tenant_id == (actor.get("tenant_id") or "__none__"))
+    scope = _tenant_admin_scope(actor)
+    if scope is not None:
+        query = query.filter(App.tenant_id == scope)
     show_plain = _may_view_plaintext(actor)
     return [
         {
@@ -748,7 +800,7 @@ def create_app(body: AppIn, db: Session = Depends(get_db)):
 # ----------------------------------------------------------------------
 # 模型通道
 # ----------------------------------------------------------------------
-@admin_router.get("/channels", dependencies=[Depends(require_admin)])
+@admin_router.get("/channels", dependencies=[Depends(require_admin_global)])
 def list_channels(db: Session = Depends(get_db)):
     return [
         {
@@ -797,7 +849,7 @@ async def probe_all_channels(db: Session = Depends(get_db)):
     }
 
 
-@admin_router.post("/route/explain", dependencies=[Depends(require_admin)])
+@admin_router.post("/route/explain", dependencies=[Depends(require_admin_global)])
 def route_explain(body: dict, db: Session = Depends(get_db)):
     """解释一次路由决策：候选通道五维得分、权重与健康惩罚明细。"""
     from gateway.router import classify_task
@@ -872,7 +924,7 @@ def delete_channel(channel_id: str, db: Session = Depends(get_db)):
 # ----------------------------------------------------------------------
 # MCP 工具注册与授权策略
 # ----------------------------------------------------------------------
-@admin_router.get("/tools", dependencies=[Depends(require_admin)])
+@admin_router.get("/tools", dependencies=[Depends(require_admin_global)])
 def list_tools(db: Session = Depends(get_db)):
     tools = db.query(ToolRegistry).all()
     return [
@@ -962,9 +1014,10 @@ def delete_tool(tool_id: str, db: Session = Depends(get_db)):
 @admin_router.get("/logs", dependencies=[Depends(require_admin)])
 def list_logs(limit: int = 100, db: Session = Depends(get_db)):
     actor = db.info.get("actor") or {}
+    scope = _tenant_admin_scope(actor)
     q = db.query(AuditLog)
-    if actor.get("role") == "tenant_admin" and actor.get("tenant_id"):
-        q = q.filter(AuditLog.tenant_id == actor["tenant_id"])
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
     logs = q.order_by(AuditLog.created_at.desc()).limit(min(limit, 500)).all()
     return [
         {
@@ -995,8 +1048,9 @@ def list_logs(limit: int = 100, db: Session = Depends(get_db)):
 
 
 @admin_router.get("/billing", dependencies=[Depends(require_admin)])
-def billing(db: Session = Depends(get_db)):
-    rows = (
+def billing(actor: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    scope = _tenant_admin_scope(actor)
+    q = (
         db.query(
             AuditLog.tenant_id,
             AuditLog.provider,
@@ -1008,9 +1062,12 @@ def billing(db: Session = Depends(get_db)):
         )
         .filter(AuditLog.provider.isnot(None))
         .filter(AuditLog.is_cache_hit.is_(False))
-        .group_by(AuditLog.tenant_id, AuditLog.provider, AuditLog.model)
-        .all()
     )
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
+    rows = q.group_by(
+        AuditLog.tenant_id, AuditLog.provider, AuditLog.model
+    ).all()
     return [
         {
             "tenant_id": r[0],
@@ -1050,12 +1107,17 @@ def _csv_response(rows: list[list], filename: str) -> "Response":
 
 
 @admin_router.get("/audit/export.csv", dependencies=[Depends(require_admin)])
-def export_audit_csv(limit: int = 10000, db: Session = Depends(get_db)):
-    """审计日志 CSV 导出（最近 limit 条，默认 1 万条，Excel 可直接打开）。"""
-    logs = (
-        db.query(AuditLog).order_by(AuditLog.created_at.desc())
-        .limit(min(limit, 100000)).all()
-    )
+def export_audit_csv(
+    limit: int = 10000,
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """审计日志 CSV 导出（tenant_admin 仅导出本租户，最近 limit 条）。"""
+    scope = _tenant_admin_scope(actor)
+    q = db.query(AuditLog)
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
+    logs = q.order_by(AuditLog.created_at.desc()).limit(min(limit, 100000)).all()
     rows = [[
         "时间", "租户ID", "应用ID", "厂商", "模型", "接口", "状态码", "时延(ms)",
         "输入Token", "输出Token", "成本(元)", "缓存命中", "决策", "工具", "动作", "错误信息",
@@ -1074,9 +1136,13 @@ def export_audit_csv(limit: int = 10000, db: Session = Depends(get_db)):
 
 
 @admin_router.get("/billing/export.csv", dependencies=[Depends(require_admin)])
-def export_billing_csv(db: Session = Depends(get_db)):
-    """账单 CSV 导出（按租户/厂商/模型聚合，中小企业报账用）。"""
-    rows = (
+def export_billing_csv(
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """账单 CSV 导出（tenant_admin 仅导出本租户；按租户/厂商/模型聚合）。"""
+    scope = _tenant_admin_scope(actor)
+    q = (
         db.query(
             AuditLog.tenant_id,
             AuditLog.provider,
@@ -1088,9 +1154,12 @@ def export_billing_csv(db: Session = Depends(get_db)):
         )
         .filter(AuditLog.provider.isnot(None))
         .filter(AuditLog.is_cache_hit.is_(False))
-        .group_by(AuditLog.tenant_id, AuditLog.provider, AuditLog.model)
-        .all()
     )
+    if scope is not None:
+        q = q.filter(AuditLog.tenant_id == scope)
+    rows = q.group_by(
+        AuditLog.tenant_id, AuditLog.provider, AuditLog.model
+    ).all()
     data = [["租户ID", "厂商", "模型", "调用次数", "输入Token", "输出Token", "成本(元)"]]
     for r in rows:
         data.append([
@@ -1170,7 +1239,7 @@ def apply_policy(body: PolicyApplyIn, db: Session = Depends(get_db)):
 # ----------------------------------------------------------------------
 # 接入自检：可操作中文诊断（便于非专业用户排查）
 # ----------------------------------------------------------------------
-@admin_router.get("/selfcheck", dependencies=[Depends(require_admin)])
+@admin_router.get("/selfcheck", dependencies=[Depends(require_admin_global)])
 def selfcheck(db: Session = Depends(get_db)):
     """一键诊断：依赖、数据库、通道、安全默认项，返回可操作中文提示。"""
 
@@ -1253,7 +1322,7 @@ def _mcp_args_of(srv: McpServer) -> list:
     return args if isinstance(args, list) else []
 
 
-@admin_router.get("/mcp_servers", dependencies=[Depends(require_admin)])
+@admin_router.get("/mcp_servers", dependencies=[Depends(require_admin_global)])
 def list_mcp_servers(db: Session = Depends(get_db)):
     return [
         {
@@ -1387,14 +1456,14 @@ def delete_mcp_server(server_id: str, db: Session = Depends(get_db)):
 # ----------------------------------------------------------------------
 # 策略即代码：export / plan(diff) / apply
 # ----------------------------------------------------------------------
-@admin_router.get("/policy/export", dependencies=[Depends(require_admin)])
+@admin_router.get("/policy/export", dependencies=[Depends(require_admin_global)])
 def policy_export(db: Session = Depends(get_db)):
     from gateway import policy_as_code
 
     return policy_as_code.export_bundle(db)
 
 
-@admin_router.post("/policy/bundle/plan", dependencies=[Depends(require_admin)])
+@admin_router.post("/policy/bundle/plan", dependencies=[Depends(require_admin_global)])
 def policy_plan(bundle: dict, db: Session = Depends(get_db)):
     from gateway import policy_as_code
 
@@ -1445,7 +1514,7 @@ def _valid_level(level: str) -> str:
     return value
 
 
-@admin_router.get("/classified", dependencies=[Depends(require_admin)])
+@admin_router.get("/classified", dependencies=[Depends(require_admin_global)])
 def get_classified(db: Session = Depends(get_db)):
     """涉密控制总览：开关状态、通道/工具的密级、风险提示。"""
     from gateway import classified
@@ -1559,8 +1628,9 @@ def list_approvals(
     from gateway import approvals as _ap
 
     q = db.query(ApprovalTicket)
-    if actor.get("role") == "tenant_admin":
-        q = q.filter(ApprovalTicket.tenant_id == (actor.get("tenant_id") or "__none__"))
+    scope = _tenant_admin_scope(actor)
+    if scope is not None:
+        q = q.filter(ApprovalTicket.tenant_id == scope)
     if status:
         q = q.filter(ApprovalTicket.status == status)
     rows = q.order_by(ApprovalTicket.created_at.desc()).limit(min(limit, 200)).all()
@@ -1613,7 +1683,7 @@ def reject_ticket(
 # ----------------------------------------------------------------------
 # 审计链校验：落库记录重算哈希 + HMAC
 # ----------------------------------------------------------------------
-@admin_router.get("/audit/verify", dependencies=[Depends(require_admin)])
+@admin_router.get("/audit/verify", dependencies=[Depends(require_admin_global)])
 def verify_audit_chain(limit: int = 200, db: Session = Depends(get_db)):
     """校验落库的审计哈希链：链节哈希、前后衔接、HMAC。"""
     from gateway.security.audit_chain import compute_mac, link_hash
@@ -1720,7 +1790,7 @@ class AdminUserIn(BaseModel):
     tenant_id: Optional[str] = None  # tenant_admin 必须绑定租户
 
 
-@admin_router.get("/users", dependencies=[Depends(require_admin)])
+@admin_router.get("/users", dependencies=[Depends(require_admin_global)])
 def list_admin_users(db: Session = Depends(get_db)):
     """列出所有自定义管理员（Key 只显示前几位）。"""
     users = db.query(AdminUser).order_by(AdminUser.created_at.desc()).all()
@@ -1768,7 +1838,7 @@ def delete_admin_user(user_id: str, db: Session = Depends(get_db)):
 # ======================================================================
 # 新增：首页 Overview / 模式
 # ======================================================================
-@admin_router.get("/overview", dependencies=[Depends(require_admin)])
+@admin_router.get("/overview", dependencies=[Depends(require_admin_global)])
 def overview(db: Session = Depends(get_db)):
     """首页：状态 + 下一步数据。"""
     today = utcnow().date()
@@ -1814,7 +1884,7 @@ def overview(db: Session = Depends(get_db)):
     return resp
 
 
-@admin_router.get("/mode", dependencies=[Depends(require_admin)])
+@admin_router.get("/mode", dependencies=[Depends(require_admin_global)])
 def get_mode():
     """当前部署模式说明。"""
     has_redis = bool(settings.redis_url and settings.redis_url.strip())
@@ -1904,8 +1974,9 @@ def register_agent(body: AgentIn, db: Session = Depends(get_db)):
 def list_agents(actor: dict = Depends(require_admin), db: Session = Depends(get_db)):
     """Agent 卡片列表：凭证只返回掩码。"""
     q = db.query(AgentRegistry)
-    if actor.get("role") == "tenant_admin":
-        q = q.filter(AgentRegistry.tenant_id == (actor.get("tenant_id") or "__none__"))
+    scope = _tenant_admin_scope(actor)
+    if scope is not None:
+        q = q.filter(AgentRegistry.tenant_id == scope)
     rows = q.order_by(AgentRegistry.created_at.desc()).all()
     out = []
     for a in rows:
@@ -2102,7 +2173,7 @@ ONBOARDING_SCENARIOS = [
 ]
 
 
-@admin_router.get("/onboarding/scenarios", dependencies=[Depends(require_admin)])
+@admin_router.get("/onboarding/scenarios", dependencies=[Depends(require_admin_global)])
 def onboarding_scenarios():
     """返回 L1–L5 五个控制级别模板（自带工具、建议画像与控制项）。"""
     return [
@@ -2534,7 +2605,7 @@ def _copilot_parse(instruction: str, db: Session):
     }
 
 
-@admin_router.post("/copilot/plan", dependencies=[Depends(require_admin)])
+@admin_router.post("/copilot/plan", dependencies=[Depends(require_admin_global)])
 def copilot_plan(body: CopilotPlanIn, db: Session = Depends(get_db)):
     """解析自然语言为计划，不写库。"""
     plan = _copilot_parse(body.instruction, db)
@@ -2542,7 +2613,7 @@ def copilot_plan(body: CopilotPlanIn, db: Session = Depends(get_db)):
     return plan
 
 
-@admin_router.post("/copilot/preview", dependencies=[Depends(require_admin)])
+@admin_router.post("/copilot/preview", dependencies=[Depends(require_admin_global)])
 def copilot_preview(body: CopilotPlanIn, db: Session = Depends(get_db)):
     """影响预览：与 plan 同，返回当前值→新值与影响面。"""
     return _copilot_parse(body.instruction, db)
@@ -2653,7 +2724,7 @@ def copilot_rollback(rollback_id: str, db: Session = Depends(get_db)):
     return {"ok": True, "restored": restored, "from_rollback": rollback_id}
 
 
-@admin_router.get("/copilot/history", dependencies=[Depends(require_admin)])
+@admin_router.get("/copilot/history", dependencies=[Depends(require_admin_global)])
 def copilot_history(limit: int = 20, db: Session = Depends(get_db)):
     """最近 N 次 apply/rollback。"""
     rows = (
@@ -2677,7 +2748,7 @@ def copilot_history(limit: int = 20, db: Session = Depends(get_db)):
 # ======================================================================
 # 新增：策略配置影响预览
 # ======================================================================
-@admin_router.get("/policy/impact", dependencies=[Depends(require_admin)])
+@admin_router.get("/policy/impact", dependencies=[Depends(require_admin_global)])
 def policy_impact(tool_name: str = "", new_profile: str = "basic", db: Session = Depends(get_db)):
     """预览切换 profile 对 Agent / 工具的影响。"""
     from gateway.mcp.policy import PROFILE_TEMPLATES
@@ -2803,18 +2874,27 @@ def admin_dispatch_task(body: TaskDispatchIn, db: Session = Depends(get_db)):
 def admin_list_tasks(
     state: Optional[str] = None,
     agent_id: Optional[str] = None,
+    actor: dict = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     from gateway.tasks.store import list_tasks
-    rows = list_tasks(db, state=state, agent_id=agent_id)
+    scope = _tenant_admin_scope(actor)
+    rows = list_tasks(
+        db, state=state, agent_id=agent_id, tenant_id=scope
+    )
     return [_task_to_dict(t) for t in rows]
 
 
 @admin_router.get("/tasks/{task_id}", dependencies=[Depends(require_admin)])
-def admin_get_task(task_id: str, db: Session = Depends(get_db)):
+def admin_get_task(
+    task_id: str,
+    actor: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     from gateway.tasks.store import get, timeline
+    scope = _tenant_admin_scope(actor)
     t = get(db, task_id)
-    if t is None:
+    if t is None or (scope is not None and str(t.tenant_id or "") != scope):
         raise GatewayError("任务不存在", 404, "task_not_found")
     evs = timeline(db, task_id)
     return {
