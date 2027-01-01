@@ -156,7 +156,7 @@ jobs:
 
           data = json.loads(Path("/tmp/ai-gateway-health.json").read_text())
           assert data.get("status") == "ok", data
-          assert data.get("version") == "0.3.2-alpha", data
+          assert data.get("version") == "0.3.3-alpha", data
           print("container health ok:", data["version"])
           PY
           docker logs ai-gateway-ci

@@ -1,8 +1,8 @@
 # AI MCP Gateway · An MCP-aware AI gateway for governed Agent tool use
 
-> **Version 0.3.2-alpha (real-channel onboarding, concurrency-safe idempotency, MIT cleanup, S5 live checks)** · MIT License
+> **Version 0.3.3-alpha (tenant-admin read isolation + Streamable HTTP MCP sessions/SSE)** · MIT License
 >
-> Builds on 0.3.1-alpha (PostgreSQL fix + infrastructure CI). This release makes the onboarding wizard create a real model channel (disabled until a real upstream test succeeds) with real built-in tools, closes concurrent/streaming/tool idempotency and pre-execution `tool_monitor` quarantine, removes commercial-license/hardware-binding/self-termination code from the MIT tree, adds a two-process official-Redis-7 CI check, and extends real-model L1 with **S5-01…S5-04**. Latest full L1: **48 pass / 0 fail / 1 blocked** (public httpbin redirect-to-loopback only). **Helm cluster install, Docker Compose full stack, production traffic, independent security audit, provider invoice reconciliation and a controllable public 302 endpoint are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
+> Builds on 0.3.2-alpha (real-channel onboarding, concurrency-safe idempotency, MIT cleanup, S5 live checks). This release completes `tenant_admin` read isolation (global views are owner/admin/auditor only; tenant reads are filtered and missing tenant binding is denied) and adds Streamable HTTP MCP client sessions with `initialize`, `Mcp-Session-Id` and JSON/`text/event-stream` response parsing, while keeping legacy JSON-only servers working. Latest full L1: **48 pass / 0 fail / 1 blocked** (public httpbin redirect-to-loopback only). **Helm cluster install, Docker Compose full stack, production traffic, independent security audit, provider invoice reconciliation and a controllable public 302 endpoint are not verified.** This is an alpha preview and is not recommended for production-sensitive workloads.
 
 AI MCP Gateway sits between applications/agents and model providers/MCP tool servers. It governs routing, tool authorization, human confirmation, cache isolation, cost, audit and data flow as one auditable chain.
 
@@ -99,7 +99,7 @@ More API and protocol details: [`docs/api_contract.md`](docs/api_contract.md), [
 
 There are two directions; do not mix them up:
 
-1. **Gateway calls external MCP servers (most common)**: register a server via `POST /admin/mcp_servers`; the gateway starts a `uvx`/`npx` subprocess (stdio) or calls a remote HTTP endpoint, registers tools as `prefix + name`, and routes `/v1/tools/call`, `/mcp` and Agent loop calls through policy, audit and approvals.
+1. **Gateway calls external MCP servers (most common)**: register a server via `POST /admin/mcp_servers`; the gateway starts a `uvx`/`npx` subprocess (stdio) or calls a remote HTTP endpoint (Streamable HTTP with `initialize`/`Mcp-Session-Id` and JSON or SSE responses; legacy JSON-only servers are supported), registers tools as `prefix + name`, and routes `/v1/tools/call`, `/mcp` and Agent loop calls through policy, audit and approvals.
 2. **External MCP clients connect to this gateway**: use `http://127.0.0.1:<port>/mcp` (Streamable HTTP JSON mode, `Authorization: Bearer <tenant or agent key>`); command/stdio-only clients can use [`gateway/mcp_bridge.py`](gateway/mcp_bridge.py) as a real HTTP forwarding bridge (it needs local Python; `python` and `script` paths are provided by `/v1/workspace`).
 
 Prerequisites: install Node.js (`npx`) and uv (`pip install uv`, provides `uvx`), or use absolute paths below. First package download needs network; default timeout is 60 seconds (`MCP_STDIO_TIMEOUT=180` to raise). Admin API requires the admin key. Example uses port 8000; replace with 8046 for the one-click package.
@@ -124,7 +124,7 @@ After registration:
 - Read-only call: `POST /v1/tools/call` with `{"tool":"fs_read_text_file","action":"query","params":{"path":"README.md"}}`.
 - High-risk write: first call returns `human_confirmation_required` plus `confirm_token` and does not execute; after review, resend with `confirm_token` to `POST /v1/tools/confirm`. Official filesystem write tools have **no diff preview** (`preview_available=false`); built-in `write_text_file` provides a unified diff. Verify changes with the official read tool or external records.
 - Definition change: a later `POST /admin/mcp_servers/{id}/sync` with changed description/schema returns `409 mcp_tool_def_changed`; old tools, policies and routes remain.
-- HTTP MCP: `{"name":"my-http-mcp","transport":"http","url":"https://mcp.example.com/mcp","auth_token":"..."}`. Outbound SSRF checks apply; loopback/private/link-local/CGNAT targets are blocked unless listed in `SSRF_ALLOW_HOSTS=host1,host2` (hostnames only, no scheme/port).
+- HTTP MCP: `{"name":"my-http-mcp","transport":"http","url":"https://mcp.example.com/mcp","auth_token":"..."}`. The client performs the MCP initialize handshake and `notifications/initialized`, carries `Mcp-Session-Id` on subsequent requests, and accepts JSON or `text/event-stream` responses (SSE notifications/progress are skipped until the matching JSON-RPC response). Outbound SSRF checks apply; loopback/private/link-local/CGNAT targets are blocked unless listed in `SSRF_ALLOW_HOSTS=host1,host2` (hostnames only, no scheme/port).
 - Security boundary: stdio MCP is equivalent to letting an administrator run commands locally; register only trusted servers and protect the admin key like shell access.
 
 ### Real-channel onboarding wizard
@@ -141,7 +141,7 @@ After registration:
 
 ## Quality and testing
 
-Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) (section 10 is current) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
+Evidence is split into two layers; see [`docs/quality_baseline.md`](docs/quality_baseline.md) (section 11 is current) for full data and [`docs/live_verify_report.md`](docs/live_verify_report.md) for item-by-item L1 records. **The detailed audit appendices and generated L1 report are currently in Chinese; this README and the release notes summarize them in English.**
 
 ### L0 offline regression (guards against regressions, not live evidence)
 
@@ -162,14 +162,14 @@ python -m pip_audit -r requirements.txt --progress-spinner off
 python scripts/check_release.py
 ```
 
-Current L0 baseline (0.3.2-alpha, run locally on Windows / Python 3.13.9, 2026-12-31):
+Current L0 baseline (0.3.3-alpha, run locally on Windows / Python 3.13.9, 2027-01-01):
 
-- **755 passed**. Compared with 0.3.1-alpha's 740, the suite replaces the commercial-license test module with MIT-scope tests and adds 38 tests (25 S5 live-verification metadata/helper tests, 5 idempotency/concurrency tests, 3 real-HTTP onboarding tests, 5 Redis cross-process verifier tests) plus open-source-scope/integrity assertions.
-- Coverage: total **78.43%** (8928/11384), `gateway/security` **88.97%** (1557/1750), `gateway/mcp` including `mcp_bridge.py` **80.90%** (1419/1754); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
+- **769 passed**. Compared with 0.3.2-alpha's 755, this release adds 3 tenant-admin read-scope tests and 11 Streamable HTTP MCP session/SSE tests, and removes the obsolete direct `_rpc` helper.
+- Coverage: total **79.35%** (9178/11567), `gateway/security` **88.97%** (1557/1750), `gateway/mcp` including `mcp_bridge.py` **82.12%** (1557/1896); CI thresholds are total ≥75%, security ≥85%, mcp ≥80% (`fail_under=75` + `scripts/check_coverage.py`).
 - Ruff passed; Bandit medium/high = 0; `pip-audit` found no known vulnerabilities; offline smoke passed; release gate passed.
 - GitHub Actions runs Python 3.10/3.11/3.12/3.13 regression, lint/security/coverage/smoke, PostgreSQL 16 + official Redis 7 integration (including the new two-gateway cross-process rate-limit check), and Docker build + container smoke; **run [#53005055314](https://github.com/yjs-hw/ai-mcp-gateway/actions/runs/53005055314) passed 7/7 jobs** (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
-These tests use temporary SQLite, local mock upstreams and fixtures unless a dedicated CI job states otherwise; they prove engineering contracts and regressions, not production safety. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)); this release's changes are described in [`docs/RELEASE_NOTES_0.3.2-alpha.md`](docs/RELEASE_NOTES_0.3.2-alpha.md).
+These tests use temporary SQLite, local mock upstreams and fixtures unless a dedicated CI job states otherwise; they prove engineering contracts and regressions, not production safety. **Do not treat green tests as live acceptance or production security.** The 2026-12-31 hardening fixes P0/P1 findings from the review (see [`docs/security_hardening_fixes.md`](docs/security_hardening_fixes.md), [`docs/defect_register.md`](docs/defect_register.md), [`docs/security_hardening_round3.md`](docs/security_hardening_round3.md)); this release's changes are described in [`docs/RELEASE_NOTES_0.3.3-alpha.md`](docs/RELEASE_NOTES_0.3.3-alpha.md).
 
 ### L1 live verification (`scripts/live_verify.py`)
 
@@ -213,9 +213,9 @@ Summary: **48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total, overall=par
 - Real Ollama was verified with v0.1.48 (`qwen2:0.5b`); newer Ollama versions were not tested (the 0.40.26 `OllamaSetup.exe` available here unpacked ARM64 binaries and could not run on this x64 host).
 - Provider invoice amount is not read automatically: L1 verifies "provider usage × configured gateway price = gateway recorded cost"; actual billing should be checked in the provider console.
 - Multi-instance consistency currently covers profiles/route versions (shared DB), handles (kv_store), Redis-backed rate limiting and idempotency placeholders; semantic-cache index, tool_monitor, in-memory rate-limit buckets and circuit-breaker stats remain per process. A2A long chains/task suspension, full Streamable HTTP MCP session/SSE, stdio process pooling, external MCP write diff preview and complete tenant-admin read scoping remain open.
-- `tenant_admin` is read-only by default; some of its read endpoints are not yet fully tenant-filtered, so do not treat it as complete multi-tenant admin RBAC.
+- `tenant_admin` remains read-only; its reads are now restricted to its own tenant, while global configuration/operations views return `403 rbac_forbidden`. It is not a general multi-tenant administrator account.
 
-See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 10 for reproduction commands. L1 credentials are read only from current process environment variables; do not write them to README, reports or Issues.
+See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 11 for reproduction commands. L1 credentials are read only from current process environment variables; do not write them to README, reports or Issues.
 
 ## Directory layout
 
@@ -262,7 +262,7 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 - Listens on `127.0.0.1` by default; if changed to `0.0.0.0`, enable HTTPS and restrict access.
 - Admin key is generated randomly into `admin_key.txt`; auditor read-only key into `admin_auditor_key.txt` (never printed in plaintext); `GATEWAY_DEV_BYPASS=1` is for local development only and **must not be used in production**.
 - Protect `admin_key.txt`, `admin_auditor_key.txt`, `master_key.txt`, `.env`, databases, backups and exported audits; losing the master key makes encrypted credentials unrecoverable.
-- New Agents must explicitly bind an enabled `tenant_id`; `tenant_admin` writes are denied by default; stdio MCP configuration, key rotation and approval tickets are owner/admin-only. Auditor and tenant-admin tenant/app views return masked keys.
+- New Agents must explicitly bind an enabled `tenant_id`; `tenant_admin` writes are denied by default. `tenant_admin` reads are restricted to its own tenant (tenants, apps, logs, cost, billing/audit exports, approvals, agents, feedback, AI value and tasks); global channels/tools/MCP servers/users/policy/ops views return `403 rbac_forbidden`, and a tenant_admin with no tenant binding is rejected. Stdio MCP configuration, key rotation and approval tickets are owner/admin-only. Auditor and tenant-admin tenant/app views return masked keys.
 - Personal workspaces are isolated as `workspace/tenants/<tenant_id>/`; legacy global `workspace/` files are not migrated automatically — copy anything you need manually.
 - Confirmation tokens and dual-control approval tickets are one-time and bound to tenant (tokens also to app/agent; tickets to action and params hash). Confirmation re-runs description pinning, parameter schema, policy, classified and agent-bound-tool checks.
 - `/metrics`, `/docs`, `/openapi.json` and other exposure surfaces require admin credentials; `/health` is public.
@@ -270,16 +270,16 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 
 **Known limitations**
 
-- 0.3.2-alpha is a preview without production load or independent security audit; real model, official MCP, real Ollama, real model S5 bypass regressions and Memurai multi-process L1 passed locally, but httpbin redirect-to-loopback (provider returns 403 for loopback targets), Helm cluster install, Docker Compose full stack, production traffic and provider invoice reconciliation remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 10.
+- 0.3.3-alpha is a preview without production load or independent security audit; real model, official MCP, real Ollama, real model S5 bypass regressions and Memurai multi-process L1 passed locally, but httpbin redirect-to-loopback (provider returns 403 for loopback targets), Helm cluster install, Docker Compose full stack, production traffic and provider invoice reconciliation remain unverified. See [`docs/quality_baseline.md`](docs/quality_baseline.md) section 11.
 - The Agent loop is non-streaming with a default step limit of 4 (configurable); personal workbench session history stays in browser localStorage.
 - Exact/semantic caching is on by default; see `docs/personal_mcp_harness.md` for isolation and no-cache rules; audit logs have no automatic retention cleanup yet.
-- Shared multi-instance state only covers profiles/route versions (shared DB), handles (kv_store) and Redis-backed rate limiting when configured; circuit-breaker stats, tool_monitor profiles and semantic-cache index are per process. Idempotency is now concurrency-safe for chat, streaming and tool calls (Redis/`kv_store` processing placeholder + replay), but A2A long-chain delegation, task suspension/resume, full HTTP MCP session/SSE, stdio process pooling, external MCP write diff preview and complete tenant-admin read scoping are not complete.
+- Shared multi-instance state only covers profiles/route versions (shared DB), handles (kv_store) and Redis-backed rate limiting when configured; circuit-breaker stats, tool_monitor profiles and semantic-cache index are per process. Idempotency is now concurrency-safe for chat, streaming and tool calls, HTTP MCP sessions/SSE and tenant-admin read scoping are implemented, but A2A long-chain delegation, task suspension/resume, stdio process pooling and external MCP write diff preview are not complete.
 - This repository is not distributed on PyPI; install from source or package. `requirements.txt` pins audited versions; re-run CI and security checks when upgrading.
 - Third-party model/MCP services, Redis, PostgreSQL and container platforms are the deployer's responsibility.
 
 ## Documentation
 
-- [0.3.2-alpha release notes](docs/RELEASE_NOTES_0.3.2-alpha.md) · [0.3.1-alpha release notes](docs/RELEASE_NOTES_0.3.1-alpha.md) · [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
+- [0.3.3-alpha release notes](docs/RELEASE_NOTES_0.3.3-alpha.md) · [0.3.2-alpha release notes](docs/RELEASE_NOTES_0.3.2-alpha.md) · [0.3.1-alpha release notes](docs/RELEASE_NOTES_0.3.1-alpha.md) · [0.3.0-alpha release notes](docs/RELEASE_NOTES_0.3.0-alpha.md)
 - [Personal MCP Harness](docs/personal_mcp_harness.md): workbench, real tools, request trace and approval preview
 - [API contract](docs/api_contract.md): endpoints, authentication, errors and protocols
 - [AI-native capabilities](docs/ai_native_v13.md): Agent loop, semantic tool recommendation, profiles and feedback
@@ -287,7 +287,7 @@ See [`.env.example`](.env.example) and [the Helm README](deploy/helm/ai-gateway/
 - [Security hardening notes](docs/security_hardening_fixes.md), [defect register](docs/defect_register.md), [round-3 hardening notes](docs/security_hardening_round3.md)
 - [Real-model L1 report](docs/live_verify_report.md): item-by-item values for model/MCP/SSRF/rotation/multi-instance
 - [Real-data test plan](docs/real_data_test_plan.md): original L1 acceptance criteria and baseline (moved into the repo)
-- [Quality baseline and release record](docs/quality_baseline.md): measured results (section 10 current), fixes and known gaps
+- [Quality baseline and release record](docs/quality_baseline.md): measured results (section 11 current), fixes and known gaps
 - [GitHub Issue/PR evidence index](docs/github_issue_index.md): 0.3.2-alpha findings mapped to issues, fixing commits and real evidence
 - [Helm chart](deploy/helm/ai-gateway/README.md)
 - [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md)
@@ -302,4 +302,4 @@ Reproducible Issues and focused Pull Requests are welcome. Read [`CONTRIBUTING.m
 
 [MIT License](LICENSE). Copyright (c) 2026 AI Gateway Contributors.
 
-**Version status**: `0.3.2-alpha` builds on `0.3.1-alpha` with real-channel onboarding, concurrency-safe idempotency, pre-execution tool-monitor quarantine, MIT license/integrity cleanup, S5 real-model bypass checks and official-Redis cross-process CI coverage; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.
+**Version status**: `0.3.3-alpha` builds on `0.3.2-alpha` with completed tenant-admin read isolation and Streamable HTTP MCP sessions/SSE; it remains a public preview. See the quality and limitations sections before relying on it for real deployments.

@@ -1,6 +1,6 @@
-# 质量基线与真实验收记录（0.2.0-alpha → 0.3.2-alpha）
+# 质量基线与真实验收记录（0.2.0-alpha → 0.3.3-alpha）
 
-> **最新结论见第十节（0.3.2-alpha，2026-12-31）：L0 755 passed；L1 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total；S5-01～S5-04 真实模型旁路回归全部通过；真实通道接入向导闭环、并发/流式/工具幂等、MIT 许可/完整性清理完成；官方 Redis 7 跨进程检查已加入 CI。** 第一至九节为历史记录（0.2.0-alpha、加固副本、0.3.0-alpha、0.3.1-alpha），不代表当前版本。
+> **最新结论见第十一节（0.3.3-alpha，2027-01-01）：L0 769 passed；tenant_admin 读隔离完成（Issue #13）；Streamable HTTP MCP 会话/SSE 实现（Issue #11 的 HTTP 部分）；L1 与最终门禁结果见第十一节。** 第一至十节为历史记录（0.2.0-alpha、加固副本、0.3.0-alpha、0.3.1-alpha、0.3.2-alpha），不代表当前版本。
 
 - 日期：2026-12-28
 - 范围：`main` 分支（`a80efbe` 及后续文档提交），对应版本 `0.2.0-alpha`
@@ -543,3 +543,67 @@ $env:OLLAMA_BASE_URL = "http://localhost:11434/v1"; $env:OLLAMA_MODEL = "qwen2:0
 ```
 
 L1 真实 Key 只从当前进程环境变量读取，不写入仓库、报告或聊天。临时服务、便携工具、端口、临时密钥与 GitHub 部署密钥均不属于交付物；验证后应停止并清理。
+
+---
+
+## 十一、2027-01-01 tenant_admin 读隔离与 Streamable HTTP MCP 会话/SSE（0.3.3-alpha，当前版本）
+
+### 11.1 结论
+
+- 版本：**0.3.3-alpha**，代码提交见标签 `v0.3.3-alpha`（发布提交）。本轮工作直接基于 0.3.2-alpha 的 `d89456e`。
+- L0：**769 passed**；总覆盖率 **79.35%**（9178/11567），security **88.97%**（1557/1750），mcp（含 `mcp_bridge.py`）**82.12%**（1557/1896），三项门槛全部 PASS。Ruff/Bandit/pip-audit/冒烟/发布门禁/完整性自检按 11.5 复跑记录。
+- Issue #13（tenant_admin 读范围）：已修复。全局配置/运维只读接口对 tenant_admin 返回 `403 rbac_forbidden`；租户数据接口强制 tenant_id 过滤，未绑定租户的 tenant_admin 被拒绝而非放开全部数据；跨租户任务详情返回 404。
+- Issue #11（MCP 客户端）：HTTP 部分已实现——initialize 握手、`notifications/initialized`、`Mcp-Session-Id`、JSON 与 `text/event-stream` 响应解析、协议版本校验、旧版 JSON-only 兼容；stdio 长连接池与外部写工具 diff 预览仍未实现，Issue #11 保持开放。
+- Issue #10（A2A 长链/任务挂起恢复）与 Issue #12（S3-05 公网 302）仍未闭环；外部环境类（Helm 集群、Docker Compose 全栈、生产流量、独立审计、供应商账单）仍未验证。
+- L1：待本轮复跑后在 11.5 回填；0.3.2-alpha 的基线为 48 pass / 0 fail / 1 blocked / 0 not_verified / 49 total（strict 同计数，exit 1 仅因 S3-05）。
+
+### 11.2 本轮变更与验收
+
+| 任务 | 实现 | 验证 |
+|---|---|---|
+| Issue #13 tenant_admin 读隔离 | `gateway/admin/routes.py` 新增 `require_admin_global`（仅 owner/admin/auditor）与 `_tenant_admin_scope`（缺租户绑定即 403）；全局读接口与只读型 POST 改用全局依赖；tenants/apps/logs/billing/exports/approvals/agents/feedback/ai-value/tasks 等强制租户过滤；`gateway/admin/ops.py` 的 readiness/privacy/isolation/profile 只读接口收紧；`gateway/tasks/store.py` 支持 tenant_id 过滤 | `tests/test_tenant_admin_read_scope.py` 3 项；与 tenant_scope/enterprise/approvals/tasks 等 63 项相关测试通过 |
+| Issue #11 HTTP MCP 会话/SSE | `gateway/mcp/client.py` 新增 `_HttpMcpSession`、SSE 解析、`_post_http_rpc`；`fetch_tools`/`call_remote` 改用会话路径；旧 JSON-only 服务 fallback；连接期 SSRF 仍由 pinned client 与 SsrfBlocked 映射保护；删除旧直连 `_rpc`；`clientInfo.version` 改为动态版本 | `tests/test_mcp_http_session.py` 11 项（真实本地 HTTP 服务，覆盖 initialize/会话头/JSON/SSE/旧版 fallback/协议版本/HTTP 错误/SSE 错误脱敏/通知错误） |
+| 版本文档同步 | `gateway/__init__.py` 0.3.3-alpha；`gateway/mcp/server.py`/`client.py` 版本动态读取；README、CHANGELOG、RELEASE_NOTES_0.3.3-alpha、质量基线第十一节 | L0 769 passed / 覆盖率门槛通过 |
+
+### 11.3 L0 实测（Windows / Python 3.13.9）
+
+| 检查 | 结果 |
+|---|---|
+| pytest + coverage | **769 passed** |
+| 总覆盖率 | **79.35%**（9178/11567），门槛 ≥75% PASS |
+| security 覆盖率 | **88.97%**（1557/1750），门槛 ≥85% PASS |
+| mcp 覆盖率（`gateway/mcp/**` + `gateway/mcp_bridge.py`） | **82.12%**（1557/1896），门槛 ≥80% PASS |
+| 新增测试 | tenant_admin 读范围 3 项；HTTP MCP 会话/SSE 11 项 |
+| 静态/发布门禁 | 见 11.5（提交后复跑并回填） |
+
+### 11.4 新增测试覆盖点
+
+- tenant_admin：`/admin/channels`、`/admin/tools`、`/admin/mcp_servers`、`/admin/users`、`/admin/dashboard`、`/admin/overview`、`/admin/classified`、`/admin/policy/export`、`/admin/audit/verify`、`/admin/selfcheck`、`/admin/security/encryption`、`/admin/profiles`、`/admin/profile`、`/admin/copilot/history`、`/admin/policy/impact`、`/admin/mode`、`/admin/otel/spans`、`/admin/compat`、`/admin/onboarding/scenarios`、ops readiness/privacy/isolation/profile 等 GET，以及 route-explain/policy-plan/copilot-plan/profile-recommend 只读型 POST，均返回 403。
+- tenant_admin：租户列表/应用/日志/成本/账单/账单 CSV/审计 CSV/审批/Agent/反馈/AI 价值/任务列表与任务详情只返回本租户；跨租户任务详情 404；owner 仍可访问全局视图。
+- HTTP MCP：initialize 会话握手与 `Mcp-Session-Id`；clientInfo 版本；JSON 响应；SSE tools/list 与 tools/call（跳过 progress/message 通知）；旧版空 result fallback；旧版 initialize 方法错误 fallback；不支持协议版本；HTTP 500；无效 SSE；SSE JSON-RPC 错误且 token 脱敏；initialize 后通知错误仍容忍；helper 边界。
+
+### 11.5 L1、CI 与最终门禁（复跑后回填）
+
+- 待回填：L1 全量非 strict 与 strict 本轮结果、最终提交/生成时间、Ruff/Bandit/pip-audit/冒烟/发布门禁、GitHub Actions 新 run、Issue #13 关闭与 Issue #11 进度评论。
+- 推送需要 GitHub 临时 Deploy key（用户完成 GitHub Mobile sudo 确认）或短期 PAT；推送后立即删除密钥。
+
+### 11.6 仍未验证 / 未闭环
+
+| 项 | 状态 |
+|---|---|
+| Issue #13 tenant_admin 完整读范围 | 已实现并通过本地测试；待推送后在 GitHub Issue 上关闭并记录 commit。 |
+| Issue #11 MCP 客户端 | HTTP 会话/SSE 已实现；stdio 长连接池、外部 MCP 写工具 diff 预览仍未实现（Issue 保持开放）。 |
+| Issue #10 A2A | A2A 长链、TaskRecord 跨进程挂起恢复与句柄仍未接入主链路；任务接口已按租户过滤，但 0.3.2 的“实验性”定位不变。 |
+| Issue #12 S3-05 | 公网 httpbin/httpbingo/httpbun 对 loopback 重定向均返回 403；需要可控公网 302 端点。 |
+| 外部环境 | Helm 集群实装、Docker Compose 全栈、生产流量、独立安全审计、DeepSeek 实际账单核对仍未验证。 |
+
+### 11.7 复现命令
+
+```powershell
+.\.gwenv\Scripts\python.exe -m pytest -q tests\test_tenant_admin_read_scope.py tests\test_mcp_http_session.py
+.\.gwenv\Scripts\python.exe -m pytest -q --cov=gateway --cov-report=json:coverage.json --cov-report=term-missing
+.\.gwenv\Scripts\python.exe scripts\check_coverage.py --json coverage.json
+.\.gwenv\Scripts\python.exe -m ruff check gateway tests scripts
+.\.gwenv\Scripts\python.exe -m bandit -c pyproject.toml -q -r gateway -ll
+.\.gwenv\Scripts\python.exe scripts\smoke_check.py
+```

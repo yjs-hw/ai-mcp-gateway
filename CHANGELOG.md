@@ -4,6 +4,72 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/) for public releases; the first public
 preview is an alpha and may change behavior between alpha releases.
 
+## [0.3.3-alpha] - 2027-01-01
+
+Tenant-admin read isolation and Streamable HTTP MCP sessions/SSE.
+
+### Security
+
+- `tenant_admin` read scope is now enforced end to end:
+  global configuration/operations read endpoints (`/admin/channels`,
+  `/admin/tools`, `/admin/mcp_servers`, `/admin/users`, `/admin/dashboard`,
+  `/admin/overview`, `/admin/classified`, `/admin/policy/export`,
+  `/admin/audit/verify`, `/admin/selfcheck`, `/admin/security/encryption`,
+  `/admin/profiles`, `/admin/profile`, `/admin/copilot/history`,
+  `/admin/policy/impact`, `/admin/mode`, `/admin/otel/spans`,
+  `/admin/compat`, `/admin/onboarding/scenarios`, ops readiness/privacy/
+  isolation/profile views, and read-like policy/copilot/preview POSTs) now
+  require owner/admin/auditor and return `403 rbac_forbidden` for
+  `tenant_admin`.
+- Tenant-scoped reads now filter by the authenticated tenant and reject a
+  `tenant_admin` with no tenant binding instead of returning all rows:
+  tenants, apps, logs, cost stats, billing, audit/billing CSV exports,
+  approvals, agents, feedback summary, AI-value report and tasks
+  (list + detail; cross-tenant task detail returns 404).
+- Added `tests/test_tenant_admin_read_scope.py` (3 tests) covering forbidden
+  global reads, allowed scoped reads, CSV isolation, task isolation, owner
+  visibility and missing-tenant denial.
+
+### Added
+
+- Streamable HTTP MCP client sessions in `gateway/mcp/client.py`:
+  `initialize` → `notifications/initialized` → `tools/list` / `tools/call`,
+  `Mcp-Session-Id` propagation, JSON or `text/event-stream` response parsing
+  (notifications/progress events skipped until the matching JSON-RPC id),
+  protocol-version validation and SSRF-blocked error mapping. Legacy
+  JSON-only servers that do not implement `initialize` fall back to the
+  previous direct-call behavior.
+- `tests/test_mcp_http_session.py` (11 tests) with a real local HTTP server:
+  session headers, client version, JSON/SSE tools list and calls, legacy
+  empty-result and method-error fallback, unsupported protocol version,
+  HTTP error, malformed SSE, SSE error redaction and notification errors.
+- MCP client `clientInfo.version` now derives from `gateway.__version__`.
+
+### Changed
+
+- Removed the obsolete direct `_rpc` helper after all HTTP MCP traffic moved
+  to the session-aware path.
+- `tenant_admin` remains read-only for writes; clients calling global admin
+  views with that role must now use the tenant-scoped endpoints under
+  `/admin/tenants`, `/admin/apps`, `/admin/logs`, `/admin/billing`,
+  `/admin/approvals`, `/admin/agents`, `/admin/feedback/summary`,
+  `/admin/ai-value`, `/admin/stats/cost` and `/admin/tasks`.
+
+### Verification
+
+- L0: **769 passed**; coverage total **79.35%** (9178/11567), security
+  **88.97%** (1557/1750), mcp **82.12%** (1557/1896); all thresholds PASS.
+- L1 results for this release are recorded in `docs/live_verify_report.*`
+  and `docs/quality_baseline.md` section 11.
+
+### Still open
+
+- CLI/stdio MCP connection pooling and external-MCP write diff preview
+  (Issue #11; HTTP sessions/SSE are now implemented).
+- A2A long chains/task suspension wiring (Issue #10), public controllable
+  302 endpoint for S3-05 (Issue #12), and external production/audit/billing
+  verification.
+
 ## [0.3.2-alpha] - 2026-12-31
 
 Real-channel onboarding, concurrency-safe idempotency, MIT cleanup and S5

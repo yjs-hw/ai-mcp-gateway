@@ -25,12 +25,15 @@ def list_tasks(
     state: Optional[str] = None,
     agent_id: Optional[str] = None,
     limit: int = 200,
+    tenant_id: Optional[str] = None,
 ) -> list[TaskRecord]:
     q = db.query(TaskRecord)
     if state:
         q = q.filter(TaskRecord.state == state)
     if agent_id:
         q = q.filter(TaskRecord.target_agent_id == agent_id)
+    if tenant_id:
+        q = q.filter(TaskRecord.tenant_id == tenant_id)
     return q.order_by(TaskRecord.updated_at.desc()).limit(limit).all()
 
 

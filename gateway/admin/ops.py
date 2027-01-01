@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from gateway.timeutil import utcnow
 from gateway import __version__
-from gateway.admin.routes import require_admin, require_admin_write
+from gateway.admin.routes import require_admin_global, require_admin_write
 from gateway.config import settings
 from gateway.database import get_db
 from gateway.errors import GatewayError
@@ -104,7 +104,7 @@ def personal_access(
     }
 
 
-@ops_router.get("/readiness", dependencies=[Depends(require_admin)])
+@ops_router.get("/readiness", dependencies=[Depends(require_admin_global)])
 def readiness(request: Request, db: Session = Depends(get_db)):
     """五步真实就绪清单（真实 DB/审计状态；缺失就失败并给下一步）。"""
     from gateway.personal import _channel_state
@@ -178,7 +178,7 @@ def readiness(request: Request, db: Session = Depends(get_db)):
     }
 
 
-@ops_router.get("/privacy/summary", dependencies=[Depends(require_admin)])
+@ops_router.get("/privacy/summary", dependencies=[Depends(require_admin_global)])
 def privacy_summary(db: Session = Depends(get_db)):
     """当前数据保留/缓存/TTL/数据流摘要。"""
     from gateway.personal import _channel_state
@@ -271,7 +271,7 @@ async def clear_cache(
     }
 
 
-@ops_router.get("/profile/preview", dependencies=[Depends(require_admin)])
+@ops_router.get("/profile/preview", dependencies=[Depends(require_admin_global)])
 def profile_preview(profile: str, db: Session = Depends(get_db)):
     """六模式应用前的影响预览：仅改运行时默认开关，不触碰 ToolPolicy。"""
     from gateway import profiles
@@ -282,7 +282,7 @@ def profile_preview(profile: str, db: Session = Depends(get_db)):
     return profiles.preview_profile(code, db)
 
 
-@ops_router.get("/profile/history", dependencies=[Depends(require_admin)])
+@ops_router.get("/profile/history", dependencies=[Depends(require_admin_global)])
 def profile_history(limit: int = 20, db: Session = Depends(get_db)):
     """最近的模式切换/回滚记录（含真实前后运行时值，可逐条回滚）。"""
     from gateway import profiles
@@ -311,7 +311,7 @@ def profile_rollback(
         raise GatewayError(str(exc), 404, "profile_snapshot_not_found") from exc
 
 
-@ops_router.get("/isolation/report", dependencies=[Depends(require_admin)])
+@ops_router.get("/isolation/report", dependencies=[Depends(require_admin_global)])
 def isolation_report(db: Session = Depends(get_db)):
     """基础体检：全部为可复查的运行时/配置探测，不虚构“已通过”。"""
     from types import SimpleNamespace

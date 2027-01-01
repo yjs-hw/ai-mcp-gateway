@@ -27,6 +27,7 @@ from typing import Any, Optional
 import httpx
 from sqlalchemy.orm import Session
 
+from gateway import __version__
 from gateway.timeutil import utcnow
 from gateway.config import settings
 from gateway.errors import GatewayError
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 # 网关作为 MCP 客户端时声明支持的协议版本（与服务端协商一致）
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
-CLIENT_INFO = {"name": "ai-gateway", "version": "0.3.1-alpha"}
+CLIENT_INFO = {"name": "ai-gateway", "version": __version__}
 
 # stdio 单行响应上限：官方工具描述/schema 可能较大，但必须有界（防内存耗尽）
 _STDIO_STREAM_LIMIT = 8 * 1024 * 1024
@@ -102,42 +103,262 @@ def _assert_mcp_url_allowed(url: str) -> None:
         ) from exc
 
 
-async def _rpc(url: str, token: str, payload: dict, timeout: float = 10.0) -> dict:
-    # HTTP MCP 与模型通道同等对待：连接前解析目标并阻断回环/私网/云元数据
-    _assert_mcp_url_allowed(url)
-    try:
-        from gateway.security.pinned_http import pinned_async_client
-        from gateway.security.ssrf import SsrfBlocked
+def _http_session_headers(token: str, session_id: str = "") -> dict:
+    """Streamable HTTP MCP 请求头：声明可接收 JSON 或 SSE，并携带会话 id。"""
+    h = _headers(token)
+    h["Accept"] = "application/json, text/event-stream"
+    if session_id:
+        h["Mcp-Session-Id"] = session_id
+    return h
 
-        async with pinned_async_client(timeout=timeout, follow_redirects=False) as client:
-            resp = await client.post(url, json=payload, headers=_headers(token))
+
+def _sse_data_payloads(text: str) -> list[str]:
+    """按 SSE 规范收集 data 事件（多行 data 以换行拼接，空行分隔事件）。"""
+    payloads: list[str] = []
+    data: list[str] = []
+    for line in str(text or "").splitlines():
+        if line == "":
+            if data:
+                payloads.append("\n".join(data))
+                data = []
+            continue
+        if line.startswith(":"):
+            continue
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip(" "))
+    if data:
+        payloads.append("\n".join(data))
+    return payloads
+
+
+def _rpc_error_detail(item: dict, token: str) -> str:
+    err = item.get("error")
+    if isinstance(err, dict):
+        detail = str(err.get("message") or err.get("code") or "")
+    else:
+        detail = str(err or "")
+    if token:
+        detail = _redact(detail, (token,))
+    return detail or "未知错误"
+
+
+def _select_rpc_response(data: Any, expected_id: Any, token: str) -> Any:
+    items = data if isinstance(data, list) else [data]
+    fallback: Optional[dict] = None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        if expected_id is not None and item_id is not None:
+            matches = item_id == expected_id or str(item_id) == str(expected_id)
+        else:
+            # 兼容极简旧服务：响应省略 id 或调用方未提供 id 时，只有唯一结果对象可用
+            matches = False
+        if matches:
+            if "error" in item:
+                raise GatewayError(
+                    f"外部 MCP 错误：{_rpc_error_detail(item, token)}",
+                    502, "mcp_upstream_error",
+                )
+            return item.get("result") if item.get("result") is not None else {}
+        if item_id is None and ("result" in item or "error" in item) and fallback is None:
+            fallback = item
+    if fallback is not None:
+        if "error" in fallback:
+            raise GatewayError(
+                f"外部 MCP 错误：{_rpc_error_detail(fallback, token)}",
+                502, "mcp_upstream_error",
+            )
+        return fallback.get("result") if fallback.get("result") is not None else {}
+    raise GatewayError("外部 MCP 响应缺少匹配的 JSON-RPC 响应", 502, "mcp_bad_response")
+
+
+def _extract_http_rpc_result(resp: "httpx.Response", expected_id: Any, token: str) -> Any:
+    """解析 JSON 或 text/event-stream 响应，返回匹配 id 的 result。"""
+    ctype = (resp.headers.get("content-type") or "").lower()
+    if "text/event-stream" in ctype:
+        parsed: list[Any] = []
+        for payload in _sse_data_payloads(resp.text):
+            text = payload.strip()
+            if not text or text == "[DONE]":
+                continue
+            try:
+                parsed.append(json.loads(text))
+            except (ValueError, TypeError):
+                continue
+        if not parsed:
+            raise GatewayError(
+                "外部 MCP SSE 响应为空或不是 JSON-RPC 事件", 502, "mcp_bad_response"
+            )
+        return _select_rpc_response(parsed, expected_id, token)
+    try:
+        data = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        raise GatewayError(f"外部 MCP 响应不是 JSON：{exc}", 502, "mcp_bad_response") from exc
+    return _select_rpc_response(data, expected_id, token)
+
+
+async def _post_http_rpc(
+    client: "httpx.AsyncClient",
+    url: str,
+    token: str,
+    session_id: str,
+    payload: dict,
+    timeout: float,
+    *,
+    expect_result: bool,
+) -> tuple[Any, str]:
+    from gateway.security.ssrf import SsrfBlocked
+
+    try:
+        resp = await client.post(
+            url,
+            json=payload,
+            headers=_http_session_headers(token, session_id),
+            timeout=timeout,
+        )
     except SsrfBlocked as exc:
         raise GatewayError(
             "外部 MCP 出站目标被 SSRF 防护拦截（连接期固定解析地址命中黑名单）",
             403, "ssrf_blocked",
         ) from exc
     except httpx.HTTPError as exc:
-        # 不把底层 URL/网络细节（可能含查询参数或内网地址）回显给调用方
         raise GatewayError("外部 MCP 网络请求失败", 502, "mcp_upstream_unreachable") from exc
-    if resp.status_code >= 400:
-        raise GatewayError(f"外部 MCP 返回 HTTP {resp.status_code}", 502, "mcp_upstream_error")
-    try:
-        data = resp.json()
-    except Exception as exc:  # noqa: BLE001
-        raise GatewayError(f"外部 MCP 响应不是 JSON：{exc}", 502, "mcp_bad_response") from exc
-    if isinstance(data, list):
-        data = data[0] if data else {}
-    if not isinstance(data, dict):
-        raise GatewayError("外部 MCP 响应格式不正确", 502, "mcp_bad_response")
-    if "error" in data:
-        err = data.get("error")
-        detail = err.get("message", "") if isinstance(err, dict) else str(err or "")
-        if token:
-            detail = _redact(str(detail), (token,))
+    sid = str(resp.headers.get("mcp-session-id") or session_id or "")
+    if resp.status_code in (202, 204):
+        if expect_result:
+            raise GatewayError(
+                "外部 MCP 返回空响应，缺少 JSON-RPC 结果", 502, "mcp_bad_response"
+            )
+        return None, sid
+    if resp.status_code >= 300:
         raise GatewayError(
-            f"外部 MCP 错误：{detail}", 502, "mcp_upstream_error"
+            f"外部 MCP 返回 HTTP {resp.status_code}", 502, "mcp_upstream_error"
         )
-    return data.get("result") or {}
+    if not expect_result:
+        # 通知通常返回 202；若服务端以 200 JSON-RPC error 拒绝，仍然暴露错误
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if resp.content and "application/json" in ctype:
+            try:
+                data = resp.json()
+            except Exception:  # noqa: BLE001
+                return None, sid
+            items = data if isinstance(data, list) else [data]
+            for item in items:
+                if isinstance(item, dict) and "error" in item:
+                    raise GatewayError(
+                        f"外部 MCP 错误：{_rpc_error_detail(item, token)}",
+                        502, "mcp_upstream_error",
+                    )
+        return None, sid
+    return _extract_http_rpc_result(resp, payload.get("id"), token), sid
+
+
+class _HttpMcpSession:
+    """一次 Streamable HTTP MCP 会话：initialize → initialized → tools/*。
+
+    - 兼容旧版 JSON-only、不支持 initialize 的服务（initialize 返回空 result 或
+      方法错误时退化为直接 tools/list / tools/call）；
+    - 支持 initialize 响应中的 Mcp-Session-Id，并在后续请求携带；
+    - 响应可为 application/json 或 text/event-stream，SSE 中匹配请求 id 后才返回；
+    - 所有出站仍经过 DNS/SSRF 校验与连接期 IP 钉扎（pinned_async_client）。
+    """
+
+    def __init__(self, url: str, token: str = "", timeout: float = 10.0) -> None:
+        self.url = url
+        self.token = token
+        self.timeout = timeout
+        self._client: Optional[httpx.AsyncClient] = None
+        self._session_id = ""
+        self._next_id = 0
+        self._legacy = False
+
+    @property
+    def legacy(self) -> bool:
+        return self._legacy
+
+    async def __aenter__(self) -> "_HttpMcpSession":
+        _assert_mcp_url_allowed(self.url)
+        from gateway.security.pinned_http import pinned_async_client
+
+        self._client = pinned_async_client(timeout=self.timeout, follow_redirects=False)
+        try:
+            await self._initialize()
+        except BaseException:
+            await self._client.aclose()
+            self._client = None
+            raise
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
+        if self._client is not None:
+            try:
+                await self._client.aclose()
+            finally:
+                self._client = None
+
+    def _new_id(self) -> int:
+        self._next_id += 1
+        return self._next_id
+
+    async def _post(self, payload: dict, *, expect_result: bool = True) -> Any:
+        if self._client is None:
+            raise GatewayError("外部 MCP 会话尚未启动", 502, "mcp_upstream_unreachable")
+        result, sid = await _post_http_rpc(
+            self._client, self.url, self.token, self._session_id,
+            payload, self.timeout, expect_result=expect_result,
+        )
+        if sid:
+            self._session_id = sid
+        return result
+
+    async def _initialize(self) -> None:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._new_id(),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": CLIENT_INFO,
+            },
+        }
+        try:
+            result = await self._post(payload, expect_result=True)
+        except GatewayError as exc:
+            # 旧版 JSON-only MCP 服务不实现 initialize：退回原有直接调用行为
+            if exc.error_code in ("mcp_upstream_error", "mcp_bad_response"):
+                self._legacy = True
+                return
+            raise
+        if not isinstance(result, dict) or not isinstance(result.get("protocolVersion"), str):
+            self._legacy = True
+            return
+        version = result["protocolVersion"]
+        if version not in SUPPORTED_PROTOCOL_VERSIONS:
+            raise GatewayError(
+                f"外部 MCP 协议版本不受支持：{_redact(version, (self.token,))[:80]}",
+                502, "mcp_protocol_mismatch",
+            )
+        try:
+            await self.notify("notifications/initialized")
+        except GatewayError as exc:
+            if exc.error_code not in ("mcp_upstream_error", "mcp_bad_response"):
+                raise
+
+    async def request(self, method: str, params: Optional[dict] = None) -> Any:
+        payload: dict[str, Any] = {
+            "jsonrpc": "2.0", "id": self._new_id(), "method": method,
+        }
+        if params is not None:
+            payload["params"] = params
+        return await self._post(payload, expect_result=True)
+
+    async def notify(self, method: str, params: Optional[dict] = None) -> None:
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            payload["params"] = params
+        await self._post(payload, expect_result=False)
 
 
 def normalize_call_result(result: Any) -> dict:
@@ -163,30 +384,29 @@ def normalize_call_result(result: Any) -> dict:
 async def fetch_tools(url: str, token: str = "") -> list[dict]:
     """拉取完整 tools/list（处理 nextCursor 分页，最多 20 页）。"""
     out: list[dict] = []
-    cursor: Optional[str] = None
-    seen_cursors: set[str] = set()
-    for page in range(20):
-        params = {"cursor": cursor} if cursor else {}
-        result = await _rpc(url, token, {
-            "jsonrpc": "2.0", "id": 100 + page, "method": "tools/list", "params": params,
-        })
-        tools = (result.get("tools") or []) if isinstance(result, dict) else []
-        out.extend(t for t in tools if isinstance(t, dict) and t.get("name"))
-        next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
-        if not next_cursor:
-            return out
-        cursor = str(next_cursor)
-        if cursor in seen_cursors:
-            raise GatewayError("外部 MCP tools/list 分页游标重复", 502, "mcp_bad_response")
-        seen_cursors.add(cursor)
+    async with _HttpMcpSession(url, token) as session:
+        cursor: Optional[str] = None
+        seen_cursors: set[str] = set()
+        for _ in range(20):
+            params = {"cursor": cursor} if cursor else {}
+            result = await session.request("tools/list", params)
+            tools = (result.get("tools") or []) if isinstance(result, dict) else []
+            out.extend(t for t in tools if isinstance(t, dict) and t.get("name"))
+            next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
+            if not next_cursor:
+                return out
+            cursor = str(next_cursor)
+            if cursor in seen_cursors:
+                raise GatewayError("外部 MCP tools/list 分页游标重复", 502, "mcp_bad_response")
+            seen_cursors.add(cursor)
     raise GatewayError("外部 MCP tools/list 分页超过上限", 502, "mcp_bad_response")
 
 
 async def call_remote(url: str, token: str, name: str, arguments: dict) -> dict:
-    result = await _rpc(url, token, {
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": {"name": name, "arguments": arguments or {}},
-    })
+    async with _HttpMcpSession(url, token) as session:
+        result = await session.request("tools/call", {
+            "name": name, "arguments": arguments or {},
+        })
     return normalize_call_result(result)
 
 
